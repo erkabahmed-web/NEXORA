@@ -33,6 +33,7 @@ const menu = [
 
 export default function Layout({ session, onLogout }) {
   const [collapsed, setCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [open, setOpen] = useState({});
   const [profileOpen, setProfileOpen] = useState(false);
   const [profilePhoto, setProfilePhoto] = useState(session.photo || '');
@@ -50,6 +51,13 @@ export default function Layout({ session, onLogout }) {
   const ethiopianLabel = `${ethiopianToday.day} ${ethiopianMonths[ethiopianToday.month - 1]} ${ethiopianToday.year}`;
 
   const toggle = key => setOpen(v => ({ ...v, [key]: !v[key] }));
+  const toggleSidebar = () => {
+    if (window.matchMedia('(max-width: 900px)').matches) {
+      setMobileMenuOpen(false);
+      return;
+    }
+    setCollapsed(v => !v);
+  };
   const changeProfilePhoto = event => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -88,9 +96,10 @@ export default function Layout({ session, onLogout }) {
 
   return (
     <div className={`app-shell ${collapsed ? 'collapsed' : ''}`}>
-      <aside className="sidebar">
+      {mobileMenuOpen && <button className="mobile-menu-backdrop" onClick={() => setMobileMenuOpen(false)} aria-label="Close navigation menu" />}
+      <aside className={`sidebar ${mobileMenuOpen ? 'mobile-open' : ''}`}>
         <div className="brand"><span className="brand-mark">N</span>{!collapsed && <b>NEXORA</b>}</div>
-        <button className="hamburger" onClick={() => setCollapsed(v => !v)} aria-label="Toggle sidebar">☰</button>
+        <button className="hamburger" onClick={toggleSidebar} aria-label={mobileMenuOpen ? 'Close navigation' : 'Toggle sidebar'}>☰</button>
         <nav>
           {menu.map((category, ci) => (
             <div className="nav-category" key={category.title}>
@@ -102,7 +111,7 @@ export default function Layout({ session, onLogout }) {
                   <div key={child.title}>
                     <button className="nav-child-title" onClick={() => toggle(`c${ci}-${ii}`)}><span>{child.icon}</span>{child.title}<em>{open[`c${ci}-${ii}`] ? '⌃' : '⌄'}</em></button>
                     {open[`c${ci}-${ii}`] && <div className="nav-items">
-                      {child.items.map(([title, key]) => <NavLink key={key} to={`/module/${key}`}><span>•</span>{title}</NavLink>)}
+                      {child.items.map(([title, key]) => <NavLink key={key} to={`/module/${key}`} onClick={() => setMobileMenuOpen(false)}><span>•</span>{title}</NavLink>)}
                     </div>}
                   </div>
                 ))}
@@ -114,6 +123,7 @@ export default function Layout({ session, onLogout }) {
       <main className="main-area">
         <header className="topbar">
           <div className="welcome">
+            <button className="mobile-menu-toggle" onClick={() => setMobileMenuOpen(true)} aria-label="Open navigation menu" aria-expanded={mobileMenuOpen}>☰</button>
             <span className="welcome-title">Welcome To {liveData.company?.name} – {liveData.company?.branch}</span>
             <span className="welcome-dates"><span><b>GC</b>{gregorianLabel}</span><span><b>EC</b>{ethiopianLabel}</span></span>
           </div>
