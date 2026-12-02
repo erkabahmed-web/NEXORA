@@ -4,6 +4,7 @@ import { getData, updateData, deleteData, generateReferenceNumber, logActivity, 
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
+import SystemLibrary from './SystemLibrary';
 
 const configs = {
   item: { title:'Items', section:'items', fields:[['code','Item Code'],['name','Item Name'],['category','Category'],['description','Description'],['unit','Unit'],['minimumStock','Minimum Stock','number'],['maximumStock','Maximum Stock','number'],['reorderLevel','Reorder Level','number'],['barcode','Barcode'],['status','Status','select:Active,Inactive'],['registrationDate','Registration Date','date'],['expiryDate','Expiry Date','date']] },
@@ -31,6 +32,7 @@ function rowId(row) { return row.id || row.code || row.reference || JSON.stringi
 
 export default function GenericModule(){
   const { moduleKey }=useParams();
+  if(['item','product','service','employee','customer','supplier'].includes(moduleKey)) return <SystemLibrary moduleKey={moduleKey}/>;
   const data=getData();
   const [tick,setTick]=useState(0);
   const [search,setSearch]=useState('');

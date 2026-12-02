@@ -2,8 +2,8 @@ import React, { useState } from 'react';
 import { getData, saveData, startSession } from '../services/storage';
 
 export default function Login({ onLogin }) {
-  const [firstRun, setFirstRun] = useState(getData().users.length === 0);
-  const [username, setUsername] = useState('');
+  const [firstRun, setFirstRun] = useState(false);
+  const [username, setUsername] = useState('SYSTEM ADMIN');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -65,15 +65,15 @@ export default function Login({ onLogin }) {
         </div>
         <div className="login-brand-footer">Smarter operations. Clearer decisions.</div>
       </section>
-      <form className="login-card" onSubmit={submit}>
+      <form className="login-card" onSubmit={submit} autoComplete="off">
         <div className="login-form-heading"><span>{firstRun ? 'FIRST-TIME SETUP' : 'ACCOUNT ACCESS'}</span><h2>{firstRun ? 'Create administrator' : 'Welcome back'}</h2><p>{firstRun ? 'Set up the administrator account for this browser.' : 'Sign in to continue to your workspace.'}</p></div>
         <div className="login-avatar">A</div>
         {error && <div className="error-banner">{error}</div>}
         <label>{firstRun ? 'Administrator username' : 'Username'}
-          <input value={username} onFocus={() => setActiveField('username')} onChange={e => setUsername(e.target.value)} autoComplete="username" />
+          <input value={username} onFocus={() => setActiveField('username')} onChange={e => setUsername(e.target.value)} autoComplete="off" />
         </label>
         <label>Password
-          <div className="password-row"><input type={showPassword ? 'text' : 'password'} value={password} onFocus={() => setActiveField('password')} onChange={e => setPassword(e.target.value)} autoComplete={firstRun ? 'new-password' : 'current-password'} minLength={firstRun ? 8 : undefined} required /><button type="button" onClick={() => setShowPassword(v => !v)}>{showPassword ? 'Hide' : 'Show'}</button></div>
+          <div className="password-row"><input type={showPassword ? 'text' : 'password'} value={password} onFocus={() => setActiveField('password')} onChange={e => setPassword(e.target.value)} autoComplete="new-password" minLength={firstRun ? 8 : undefined} required /><button type="button" onClick={() => setShowPassword(v => !v)}>{showPassword ? 'Hide' : 'Show'}</button></div>
         </label>
         {firstRun && <label>Confirm password
           <input type={showPassword ? 'text' : 'password'} value={confirmPassword} onFocus={() => setActiveField('confirmPassword')} onChange={e => setConfirmPassword(e.target.value)} autoComplete="new-password" minLength={8} required />

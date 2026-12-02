@@ -9,27 +9,20 @@ import Security from './pages/Security';
 import GenericModule from './pages/GenericModule';
 import { initializeData, getSession, endSession } from './services/storage';
 
-const localDemoSession = {
-  username: 'SYSTEM ADMIN',
-  employeeName: 'System Administrator',
-  role: 'System Administrator',
-  photo: ''
-};
-
 export default function App() {
-  const [session, setSession] = useState(() => getSession() || (__VERCEL_DEPLOYMENT__ ? null : localDemoSession));
+  const [session, setSession] = useState(() => getSession());
 
   useEffect(() => {
     initializeData();
   }, []);
 
-  if (__VERCEL_DEPLOYMENT__ && !session) {
+  if (!session) {
     return <Routes><Route path="*" element={<Login onLogin={setSession} />} /></Routes>;
   }
 
   const logout = () => {
     endSession();
-    setSession(__VERCEL_DEPLOYMENT__ ? null : localDemoSession);
+    setSession(null);
   };
 
   return (

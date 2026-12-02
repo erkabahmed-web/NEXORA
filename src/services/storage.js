@@ -2,21 +2,38 @@ export const STORAGE_KEY = 'nexora_data';
 
 export const seedData = {
   company: { name: 'Erkab Store', branch: 'Main Branch' },
-  users: [],
-  employees: [{ id: 'EMP-001', fullName: 'System Administrator', username: 'SYSTEM ADMIN', role: 'System Administrator', status: 'Active', department: 'Administration', position: 'System Administrator' }],
-  customers: [], suppliers: [], items: [], products: [], services: [],
+  users: [{ username: 'SYSTEM ADMIN', password: '123456789', employeeName: 'System Administrator', role: 'System Administrator', photo: '' }],
+  employees: [{ id: 'EMP-001', code: 'EMP-00001', fullName: 'System Administrator', title: 'Mr.', firstName: 'System', lastName: 'Administrator', username: 'SYSTEM ADMIN', role: 'System Administrator', status: 'Active', state: 'Active', department: 'Administration', position: 'System Administrator', mobilePhone: '+251911000000' }],
+  customers: [{ id: 'CUS-001', code: 'CUS-00001', partyType: 'Organizational', organizationName: 'Addis Retail PLC', name: 'Addis Retail PLC', category: 'Corporate Customer', mobilePhone: '+251911123456', email: 'info@addisretail.com', tinNumber: 'TIN-100001', state: 'Active' }],
+  suppliers: [{ id: 'SUP-001', code: 'SUP-00001', partyType: 'Organizational', organizationName: 'Ethio Supply PLC', name: 'Ethio Supply PLC', category: 'Local Supplier', mobilePhone: '+251911654321', email: 'supply@ethio.example', tinNumber: 'TIN-200001', state: 'Active' }],
+  items: [{ id: 'ITEM-001', code: 'ITEM-00001', name: 'Printer Paper A4', localCode: 'PPR-A4', internationalCode: 'A4-80G', category: 'Consumables', uom: 'Box', cost: 450, sellingPrice: 520, tax: 'VAT 15%', state: 'Active', minimumStock: 10, maximumStock: 100, reorderLevel: 20, registrationDate: '2026-01-10' }],
+  products: [{ id: 'PROD-001', code: 'PROD-00001', name: 'Office Chair', localCode: 'CHR-01', internationalCode: 'CHR-ERG-01', category: 'Packaged', uom: 'Piece', cost: 8500, sellingPrice: 10500, tax: 'VAT 15%', state: 'Active' }],
+  services: [{ id: 'SERV-001', code: 'SERV-00001', name: 'Annual Equipment Maintenance', category: 'Maintenance', uom: 'Service', cost: 3000, sellingPrice: 4500, tax: 'VAT 15%', state: 'Active' }],
   sales: [], creditSales: [], salesAdjustments: [], salesReturns: [],
   purchaseOrders: [], goodsReceipts: [], storeRequests: [], storeIssues: [],
   storeTransfers: [], storeReturns: [], stockAdjustments: [], consumptions: [],
   stockBalances: [], stockMovements: [], openingBalances: [],
   tasks: [], messages: [], notifications: [], activities: [],
   stores: [{ id: 'STORE-001', name: 'Main Store' }],
-  settings: { calendarMode: 'both' }
+  settings: { calendarMode: 'both' },
+  systemLibrary: {}
 };
 
 export function initializeData() {
   if (!localStorage.getItem(STORAGE_KEY)) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(seedData));
+  }
+  const data = getData();
+  if (!(data.users || []).some(user => String(user.username).toUpperCase() === 'SYSTEM ADMIN')) {
+    data.users = [{ username: 'SYSTEM ADMIN', password: '123456789', employeeName: 'System Administrator', role: 'System Administrator', photo: '' }, ...(data.users || [])];
+    saveData(data);
+  } else {
+    data.users = (data.users || []).map(user =>
+      String(user.username).toUpperCase() === 'SYSTEM ADMIN'
+        ? { ...user, password: '123456789', employeeName: 'System Administrator', role: 'System Administrator' }
+        : user
+    );
+    saveData(data);
   }
   return getData();
 }
