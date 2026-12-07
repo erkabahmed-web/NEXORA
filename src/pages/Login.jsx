@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
+import { Keyboard } from 'lucide-react';
 import { getData, saveData, startSession } from '../services/storage';
+import AppFooter from '../components/AppFooter';
 
 export default function Login({ onLogin }) {
   const [firstRun, setFirstRun] = useState(false);
@@ -80,12 +82,13 @@ export default function Login({ onLogin }) {
         </label>}
         <button className="primary login-button" type="submit">{firstRun ? 'Create administrator' : 'Login'}</button>
       </form>
-      <button className="keyboard-toggle" onClick={() => setKeyboard(v => !v)} aria-label="Open keyboard">⌨</button>
+      <button className="keyboard-toggle" onClick={() => setKeyboard(v => !v)} aria-label="Open keyboard"><Keyboard className="keyboard-icon" aria-hidden="true" /></button>
       {keyboard && <div className="virtual-keyboard">
         <div className="keyboard-head"><b>On-screen keyboard</b><button onClick={() => setKeyboard(false)}>Close</button></div>
         {keys.map((row, i) => <div className="key-row" key={i}>{row.map(k => <button type="button" key={k} onClick={() => typeKey(k)}>{shift ? k.toUpperCase() : k}</button>)}</div>)}
         <div className="key-row"><button type="button" onClick={() => setShift(v => !v)}>Shift</button><button type="button" onClick={() => typeKey('SPACE')}>Space</button><button type="button" onClick={() => typeKey('BACKSPACE')}>Backspace</button><button type="button" onClick={() => typeKey('ENTER')}>Enter</button></div>
       </div>}
+      <AppFooter className="login-copyright" />
     </div>
   );
 }

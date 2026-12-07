@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { getData, updateData, generateReferenceNumber, logActivity } from '../services/storage';
 
 export default function Dashboard() {
@@ -39,7 +40,7 @@ export default function Dashboard() {
 
   return (
     <div className="dashboard">
-      <div className="page-heading"><div><p>Overview</p><h1>Business Dashboard</h1></div><button className="icon-button refresh-button" onClick={() => setTick(v => v + 1)} title="Refresh dashboard" aria-label="Refresh dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5"/><path d="M19 12a7 7 0 1 1-2-5"/></svg><span>Refresh</span></button></div>
+      <div className="page-heading"><div><p>Overview</p><h1>Business Dashboard</h1></div><button className="icon-button refresh-button" onClick={() => setTick(v => v + 1)} title="Refresh dashboard" aria-label="Refresh dashboard"><RefreshCw aria-hidden="true" /><span>Refresh</span></button></div>
       <div className="metric-grid">
         <div className="metric-card lime"><span>Minimum Stock</span><strong>{low.length}</strong><small>Items require replenishment</small></div>
         <div className="metric-card red"><span>Expired / Expiring</span><strong>{expiring.length}</strong><small>{expiring.filter(i => i.expiryDate && new Date(i.expiryDate) < now).length} expired</small></div>

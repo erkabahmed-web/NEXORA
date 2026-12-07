@@ -9,8 +9,10 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "5.3.1",
     "@vitejs/plugin-react": "latest",
     "date-fns": "latest",
+    "lucide-react": "1.88.0",
     "jspdf": "latest",
     "jspdf-autotable": "latest",
     "react": "latest",

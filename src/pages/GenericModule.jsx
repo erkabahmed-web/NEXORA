@@ -5,6 +5,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import SystemLibrary from './SystemLibrary';
+import MiscLibrary from './MiscLibrary';
 
 const configs = {
   item: { title:'Items', section:'items', fields:[['code','Item Code'],['name','Item Name'],['category','Category'],['description','Description'],['unit','Unit'],['minimumStock','Minimum Stock','number'],['maximumStock','Maximum Stock','number'],['reorderLevel','Reorder Level','number'],['barcode','Barcode'],['status','Status','select:Active,Inactive'],['registrationDate','Registration Date','date'],['expiryDate','Expiry Date','date']] },
@@ -32,7 +33,12 @@ function rowId(row) { return row.id || row.code || row.reference || JSON.stringi
 
 export default function GenericModule(){
   const { moduleKey }=useParams();
+  return <ModuleContent key={moduleKey} moduleKey={moduleKey} />;
+}
+
+function ModuleContent({ moduleKey }){
   if(['item','product','service','employee','customer','supplier'].includes(moduleKey)) return <SystemLibrary moduleKey={moduleKey}/>;
+  if(moduleKey.startsWith('misc-')) return <MiscLibrary moduleKey={moduleKey}/>;
   const data=getData();
   const [tick,setTick]=useState(0);
   const [search,setSearch]=useState('');
@@ -59,6 +65,8 @@ export default function GenericModule(){
   const safePage=Math.min(page,pageCount);
   const rows=filtered.slice((safePage-1)*pageSize,safePage*pageSize);
   const blank=Object.fromEntries(config.fields.map(([k])=>[k,'']));
+  const numericFields=new Set(config.fields.filter(([, , type])=>type==='number').map(([key])=>key));
+  const dateFields=new Set(config.fields.filter(([, , type])=>type==='date').map(([key])=>key));
 
   const openNew=()=>{const next={...blank}; if(config.transaction) next.reference=generateReferenceNumber(moduleKey.split('-').map(s=>s[0]).join('').toUpperCase()); setEditing(next); setModal(true)};
   const save=e=>{
@@ -154,7 +162,7 @@ export default function GenericModule(){
 
   return <div><div className="page-heading"><div><p>{config.transaction?'Transactions':'Management'}</p><h1>{config.title}</h1></div><div className="button-row"><button onClick={exportPdf}>PDF</button><button onClick={exportExcel}>Excel</button><button onClick={()=>window.print()}>Print</button><button className="primary" onClick={openNew}>+ New</button></div></div>
   <section className="panel"><div className="filter-bar"><input placeholder={`Search ${config.title.toLowerCase()}...`} value={search} onChange={e=>{setSearch(e.target.value);setPage(1)}}/><select value={statusFilter} onChange={e=>{setStatusFilter(e.target.value);setPage(1)}}><option value="">All statuses</option>{['Pending','In Progress','Completed','Confirmed','Approved','Rejected','Accepted','Outstanding','Paid','Cancelled'].map(status=><option key={status}>{status}</option>)}</select><button onClick={()=>{setSearch('');setStatusFilter('');setPage(1)}}>Clear Filter</button></div>
-  <div className="table-wrap"><table><thead><tr>{(Object.keys(rows[0]||blank)).slice(0,8).map(k=><th key={k}>{k.replace(/([A-Z])/g,' $1').replace(/^./,x=>x.toUpperCase())}</th>) }<th>Actions</th></tr></thead><tbody>{rows.map(r=><tr key={rowId(r)}>{Object.keys(r).slice(0,8).map(k=><td key={k}>{String(r[k]??'')}</td>) }<td className="row-actions"><button onClick={()=>view(r)}>View</button><button onClick={()=>{setEditing(r);setModal(true)}}>Edit</button><button className="danger" onClick={()=>remove(r)}>Delete</button></td></tr>)}</tbody></table>{!rows.length&&<div className="empty">No records found</div>}</div><div className="pagination"><button disabled={safePage<=1} onClick={()=>setPage(safePage-1)}>Previous</button><span>Page {safePage} of {pageCount}</span><button disabled={safePage>=pageCount} onClick={()=>setPage(safePage+1)}>Next</button></div></section>
+  <div className="table-wrap"><table><thead><tr>{(Object.keys(rows[0]||blank)).slice(0,8).map(k=><th key={k}>{k.replace(/([A-Z])/g,' $1').replace(/^./,x=>x.toUpperCase())}</th>) }<th>Actions</th></tr></thead><tbody>{rows.map(r=><tr key={rowId(r)}>{Object.keys(r).slice(0,8).map(k=><td key={k} className={numericFields.has(k)?'numeric-cell':dateFields.has(k)?'date-cell':undefined}>{String(r[k]??'')}</td>) }<td className="row-actions"><button onClick={()=>view(r)}>View</button><button onClick={()=>{setEditing(r);setModal(true)}}>Edit</button><button className="danger" onClick={()=>remove(r)}>Delete</button></td></tr>)}</tbody></table>{!rows.length&&<div className="empty">No records found</div>}</div><div className="pagination"><button disabled={safePage<=1} onClick={()=>setPage(safePage-1)}>Previous</button><span>Page {safePage} of {pageCount}</span><button disabled={safePage>=pageCount} onClick={()=>setPage(safePage+1)}>Next</button></div></section>
   {modal&&<div className="modal-backdrop"><form className="modal wide" onSubmit={save}><div className="modal-head"><h2>{editing.id?'View / Edit':'New'} {config.title}</h2><button type="button" onClick={()=>setModal(false)}>×</button></div><div className="form-grid">{editing.reference&&<label>Reference<input name="reference" defaultValue={editing.reference} readOnly/></label>}{config.fields.map(([key,label,type])=><Field key={key} name={key} label={label} type={type} value={editing[key]||''} data={data}/>)}
   {moduleKey==='employee'&&<><label>Initial password<input name="initialPassword" type="password" autoComplete="new-password"/></label><label>Confirm initial password<input name="confirmPassword" type="password" autoComplete="new-password"/></label></>}</div><div className="form-actions"><button type="button" onClick={()=>setModal(false)}>Cancel</button><button type="button" onClick={()=>setEditing(blank)}>Clear</button><button className="primary">Save</button></div></form></div>}
   </div>
@@ -288,9 +296,9 @@ const salesReportTabs = [
 function SalesMarketingReport(){
   const [activeReport,setActiveReport]=useState(salesReportTabs[0][1]);
   return <div>
-    <div className="page-heading"><div><p>Sales & Marketing Reports</p><h1>Sales and Marketing Management System Report</h1></div></div>
+    <div className="page-heading"><div><p>Sales Reports</p><h1>Sales Management System Report</h1></div></div>
     <div className="sales-report-layout">
-      <nav className="sales-report-list" aria-label="Sales and marketing reports">
+      <nav className="sales-report-list" aria-label="Sales reports">
         <h2>Reports</h2>
         {salesReportTabs.map(([label,key],index)=><button key={key} className={activeReport===key?'active':''} onClick={()=>setActiveReport(key)}><span>{String(index+1).padStart(2,'0')}</span><b>{label}</b><em>›</em></button>)}
       </nav>

@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { getData, generateReferenceNumber, logActivity, saveData, updateData } from '../services/storage';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import * as XLSX from 'xlsx';
 
 const libraryKeys = ['item', 'product', 'service', 'employee', 'customer', 'supplier'];
 
@@ -12,6 +15,39 @@ const moduleDefinitions = {
   supplier: { title: 'Supplier', section: 'suppliers', party: true, prefix: 'SUP', defaults: { code: '', partyType: 'Personal', title: 'Mr.', firstName: '', middleName: '', lastName: '', organizationName: '', tradeName: '', organizationType: 'Private Limited Company (PLC)', category: 'Local Supplier', name: '', mobilePhone: '', email: '', country: 'Ethiopia', city: '', tinNumber: '', state: 'Active' } }
 };
 
+const documentColumns = {
+  item: [
+    { key: 'code', label: 'Item Code' }, { key: 'name', label: 'Item Name' },
+    { key: 'category', label: 'Category' }, { key: 'uom', label: 'Unit' },
+    { key: 'sellingPrice', label: 'Selling Price' }, { key: 'state', label: 'State' }
+  ],
+  product: [
+    { key: 'code', label: 'Product Code' }, { key: 'name', label: 'Product Name' },
+    { key: 'category', label: 'Category' }, { key: 'uom', label: 'Unit' },
+    { key: 'sellingPrice', label: 'Selling Price' }, { key: 'state', label: 'State' }
+  ],
+  service: [
+    { key: 'code', label: 'Service Code' }, { key: 'name', label: 'Service Name' },
+    { key: 'category', label: 'Category' }, { key: 'sellingPrice', label: 'Price' },
+    { key: 'state', label: 'State' }
+  ],
+  employee: [
+    { key: 'code', label: 'Employee Code' }, { key: 'name', label: 'Employee Name' },
+    { key: 'department', label: 'Department' }, { key: 'position', label: 'Position' },
+    { key: 'mobilePhone', label: 'Phone' }, { key: 'state', label: 'State' }
+  ],
+  customer: [
+    { key: 'code', label: 'Customer Code' }, { key: 'name', label: 'Customer Name' },
+    { key: 'partyType', label: 'Type' }, { key: 'mobilePhone', label: 'Phone' },
+    { key: 'email', label: 'Email' }, { key: 'state', label: 'State' }
+  ],
+  supplier: [
+    { key: 'code', label: 'Supplier Code' }, { key: 'name', label: 'Supplier Name' },
+    { key: 'partyType', label: 'Type' }, { key: 'mobilePhone', label: 'Phone' },
+    { key: 'email', label: 'Email' }, { key: 'state', label: 'State' }
+  ]
+};
+
 const defaultCategories = {
   item: ['General', 'Raw Material', 'Finished Goods', 'Consumables'],
   product: ['General', 'Manufactured', 'Resale', 'Packaged'],
@@ -21,7 +57,7 @@ const defaultCategories = {
   supplier: ['Local Supplier', 'International Supplier', 'Manufacturer', 'Distributor', 'Wholesaler', 'Service Supplier']
 };
 
-const tabs = ['New / Maintain', 'Document', 'Property', 'ID Setting', 'Workflow', 'Category', 'Field Format'];
+const tabs = ['Property', 'ID Setting', 'Workflow', 'Category', 'Field Format'];
 
 function makeId(prefix, setting) {
   const start = Number(setting?.startingNumber || 1);
@@ -36,16 +72,20 @@ export default function SystemLibrary({ moduleKey }) {
   const data = getData();
   const library = data.systemLibrary || {};
   const moduleData = library[moduleKey] || {};
-  const [mainTab, setMainTab] = useState('New / Maintain');
+  const [mainTab, setMainTab] = useState('Window');
   const [subTab, setSubTab] = useState('General');
   const [partyType, setPartyType] = useState('Personal');
   const [editing, setEditing] = useState(null);
+  const [viewingRecord, setViewingRecord] = useState(null);
+  const [selectedRecord, setSelectedRecord] = useState(null);
+  const [showGrid, setShowGrid] = useState(true);
   const [search, setSearch] = useState('');
   const [searchField, setSearchField] = useState('name');
   const [statusFilter, setStatusFilter] = useState('');
   const [sortKey, setSortKey] = useState('code');
   const [sortDir, setSortDir] = useState('asc');
   const [page, setPage] = useState(1);
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const [message, setMessage] = useState('');
   const [balanceRows, setBalanceRows] = useState(moduleData.balances || []);
   const [attachments, setAttachments] = useState(moduleData.attachments || []);
@@ -66,13 +106,20 @@ export default function SystemLibrary({ moduleKey }) {
 
   useEffect(() => {
     setEditing(null);
-    setMainTab('New / Maintain');
+    setViewingRecord(null);
+    setSelectedRecord(null);
+    setMainTab('Window');
     setSubTab('General');
+    setSearch('');
+    setStatusFilter('');
+    setPage(1);
+    setShowGrid(true);
+    setMessage('');
     setBalanceRows(moduleData.balances || []);
     setAttachments(moduleData.attachments || []);
   }, [moduleKey]);
 
-  const records = getData()[definition.section] || [];
+  const records = useMemo(() => getData()[definition.section] || [], [definition.section, refreshVersion]);
   const newRecord = () => {
     if (idSetting.mode === 'Manual') {
       setEditing({ ...definition.defaults, code: '' });
@@ -80,9 +127,14 @@ export default function SystemLibrary({ moduleKey }) {
       setEditing({ ...definition.defaults, code: makeId(idSetting.prefix, idSetting) });
     }
   };
-  useEffect(() => {
-    if (mainTab === 'New / Maintain' && subTab === 'General' && !editing) newRecord();
-  }, [mainTab, subTab, moduleKey]);
+  const openNewRecord = () => {
+    if (!workflow.create) { setMessage('You do not have permission to create records.'); return; }
+    newRecord();
+    setPartyType(definition.defaults.partyType || 'Personal');
+    setSubTab('General');
+    setMainTab('Entry');
+    setMessage('');
+  };
 
   const normalizedRecord = (record) => {
     const next = { ...record };
@@ -102,6 +154,7 @@ export default function SystemLibrary({ moduleKey }) {
     if (!workflow.create && !editing?.id) { setMessage('You do not have permission to create records.'); return; }
     if (editing?.id && !workflow.edit) { setMessage('You do not have permission to edit records.'); return; }
     const form = Object.fromEntries(new FormData(event.currentTarget).entries());
+    const wasExisting = Boolean(editing?.id);
     let record = normalizedRecord({ ...editing, ...form, partyType });
     if (!record.code) record.code = makeId(idSetting.prefix, idSetting);
     if (!record.name && !record.fullName && !record.organizationName) { setMessage('Name is required.'); return; }
@@ -120,9 +173,12 @@ export default function SystemLibrary({ moduleKey }) {
       const rows = list || [];
       return record.id && rows.some(row => row.id === record.id) ? rows.map(row => row.id === record.id ? record : row) : [record, ...rows];
     });
-    logActivity(`${record.id ? 'Saved' : 'Created'} ${definition.title} record`, definition.title, record.id ? 'Update' : 'Create', record.code);
+    logActivity(`${wasExisting ? 'Updated' : 'Created'} ${definition.title} record`, definition.title, wasExisting ? 'Update' : 'Create', record.code);
     setMessage(`${definition.title} saved successfully.`);
-    setEditing(record);
+    setSelectedRecord(record);
+    setEditing(null);
+    setMainTab('Window');
+    setRefreshVersion(version => version + 1);
   };
 
   const deleteRecord = (record) => {
@@ -131,6 +187,9 @@ export default function SystemLibrary({ moduleKey }) {
     updateData(definition.section, list => (list || []).filter(row => row.id !== record.id));
     logActivity(`Deleted ${definition.title} record`, definition.title, 'Delete', record.code);
     setEditing(null);
+    setViewingRecord(null);
+    setSelectedRecord(null);
+    setRefreshVersion(version => version + 1);
     setMessage(`${definition.title} deleted successfully.`);
   };
 
@@ -169,13 +228,23 @@ export default function SystemLibrary({ moduleKey }) {
     setMessage('Balance saved successfully.');
   };
 
+  const columns = documentColumns[moduleKey];
+  const getColumnValue = (row, key) => {
+    if (key === 'name') return row.name || row.fullName || row.organizationName || row.tradeName || '';
+    if (key === 'partyType') return row.partyType || row.customerType || row.supplierType || '';
+    if (key === 'mobilePhone') return row.mobilePhone || row.phone || row.officePhone || '';
+    if (key === 'state') return row.state || row.status || 'Active';
+    if (key === 'code') return row.code || row.id || '';
+    if (key === 'uom') return row.uom || row.unit || '';
+    return row[key] ?? '';
+  };
   const documentRows = useMemo(() => {
     let rows = records.filter(row => {
       const status = row.state || row.status || '';
-      const fieldValue = row[searchField] ?? row.name ?? row.fullName ?? row.organizationName ?? '';
+      const fieldValue = getColumnValue(row, searchField);
       return (!search || String(fieldValue).toLowerCase().includes(search.toLowerCase())) && (!statusFilter || status.toLowerCase() === statusFilter.toLowerCase());
     });
-    rows = [...rows].sort((a, b) => String(a[sortKey] || a.name || a.fullName || '').localeCompare(String(b[sortKey] || b.name || b.fullName || '')));
+    rows = [...rows].sort((a, b) => String(getColumnValue(a, sortKey)).localeCompare(String(getColumnValue(b, sortKey))));
     return sortDir === 'desc' ? rows.reverse() : rows;
   }, [records, search, searchField, statusFilter, sortKey, sortDir]);
   const pageSize = 8;
@@ -186,13 +255,24 @@ export default function SystemLibrary({ moduleKey }) {
   const exportDocument = (format) => {
     if (!workflow.export) { setMessage('You do not have permission to export.'); return; }
     if (format === 'print') { if (workflow.print) window.print(); else setMessage('You do not have permission to print.'); return; }
-    const header = ['Code', 'Name', 'Category', 'State'];
-    const body = documentRows.map(row => [row.code || row.id || '', row.name || row.fullName || row.organizationName || '', row.category || row.department || '', row.state || row.status || '']);
+    const header = columns.map(column => column.label);
+    const body = documentRows.map(row => columns.map(column => getColumnValue(row, column.key)));
     if (format === 'csv') {
       const csv = [header, ...body].map(row => row.map(value => `"${String(value).replace(/"/g, '""')}"`).join(',')).join('\n');
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-      const link = document.createElement('a'); link.href = url; link.download = `${moduleKey}-document.csv`; link.click(); URL.revokeObjectURL(url);
+      const link = document.createElement('a'); link.href = url; link.download = `${moduleKey}-document.csv`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } else if (format === 'xlsx') {
+      const worksheet = XLSX.utils.aoa_to_sheet([header, ...body]);
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, definition.title);
+      XLSX.writeFile(workbook, `${moduleKey}-document.xlsx`);
+    } else if (format === 'pdf') {
+      const pdf = new jsPDF();
+      pdf.text(`${definition.title} Document`, 14, 16);
+      autoTable(pdf, { head: [header], body, startY: 22, styles: { fontSize: 8 }, headStyles: { fillColor: [23, 40, 59] } });
+      pdf.save(`${moduleKey}-document.pdf`);
     }
+    setMessage(`${definition.title} data exported.`);
   };
 
   const renderField = (name, label, type = 'text', options = []) => (
@@ -205,7 +285,7 @@ export default function SystemLibrary({ moduleKey }) {
     </label>
   );
 
-  const renderMaintain = () => {
+  const renderEntryForm = () => {
     const secondaryTabs = moduleKey === 'employee' ? ['General', 'Address', 'Bank', 'Attached Documents', 'Career']
       : (moduleKey === 'customer' || moduleKey === 'supplier') ? ['General', 'Address', 'Bank', 'Attached Documents']
       : moduleKey === 'service' ? ['General']
@@ -267,10 +347,8 @@ export default function SystemLibrary({ moduleKey }) {
         </div>
         {message && <div className={message.includes('saved') || message.includes('deleted') ? 'success-banner' : 'error-banner'}>{message}</div>}
         <div className="form-actions">
-          <button type="button" onClick={() => setEditing(null)}>Clear</button>
-          <button type="button" onClick={() => setEditing(null)}>Cancel</button>
-          {editing?.id && <button type="submit" className="primary">Update</button>}
-          <button type="submit" className="primary">{editing?.id ? 'Save' : 'Save & New'}</button>
+          <button type="button" onClick={() => { setEditing(null); setMainTab('Window'); setMessage(''); }}>Cancel</button>
+          <button type="submit" className="primary">{editing?.id ? 'Save Changes' : 'Save'}</button>
         </div>
       </form>}
       {subTab === 'Address' && <form className="library-form" onSubmit={saveRecord}><div className="form-grid">
@@ -309,30 +387,102 @@ export default function SystemLibrary({ moduleKey }) {
     </section>;
   };
 
+  const openEditRecord = (record) => {
+    if (!workflow.edit) { setMessage('You do not have permission to edit records.'); return; }
+    setEditing(record);
+    setPartyType(record.partyType || 'Personal');
+    setSubTab('General');
+    setViewingRecord(null);
+    setMainTab('Entry');
+  };
+  const showSelectedRecord = () => {
+    setShowGrid(true);
+    if (!selectedRecord) {
+      setMessage(`Select a ${definition.title.toLowerCase()} record to view its details.`);
+      return;
+    }
+    setViewingRecord(selectedRecord);
+    setMessage('');
+  };
+  const refreshDocument = () => {
+    const latestRecords = getData()[definition.section] || [];
+    setSelectedRecord(current => current ? latestRecords.find(row => row.id === current.id) || null : null);
+    setViewingRecord(current => current ? latestRecords.find(row => row.id === current.id) || null : null);
+    setRefreshVersion(version => version + 1);
+    setMessage(`${definition.title} document refreshed.`);
+  };
   const renderDocument = () => <section className="library-section">
     <div className="document-toolbar">
-      <select value={searchField} onChange={event => setSearchField(event.target.value)}><option value="name">Name</option><option value="code">Code</option><option value="category">Category</option><option value="state">State</option></select>
-      <input value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder={`Search ${definition.title.toLowerCase()} records...`} />
-      <select value={statusFilter} onChange={event => setStatusFilter(event.target.value)}><option value="">All states</option><option>Active</option><option>Inactive</option></select>
-      <button onClick={() => { setSearch(''); setStatusFilter(''); setPage(1); }}>Show</button>
-      <button onClick={() => { setSearch(''); setStatusFilter(''); setPage(1); }}>Refresh</button>
-      <button onClick={() => exportDocument('csv')}>Export CSV</button>
-      <button onClick={() => exportDocument('print')}>Print</button>
+      <div className="document-actions">
+        <button type="button" className="document-action document-new" onClick={openNewRecord}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg><span>NEW</span>
+        </button>
+        <button type="button" className="document-action" onClick={showSelectedRecord}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="2.5" /></svg><span>SHOW</span>
+        </button>
+        <button type="button" className="document-action" onClick={refreshDocument}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4.6 9a7.5 7.5 0 0 1 12.7-2L20 12M4 17v-5h5m10.4 3a7.5 7.5 0 0 1-12.7 2L4 12" /></svg><span>REFRESH</span>
+        </button>
+        <details className="export-menu">
+          <summary className="document-action">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9Z" /><path d="M13 3v7h7M12 12v6m-3-3 3 3 3-3" /></svg><span>EXPORT</span><span className="export-caret">▾</span>
+          </summary>
+          <div className="export-options">
+            <button type="button" onClick={event => { exportDocument('csv'); event.currentTarget.closest('details')?.removeAttribute('open'); }}>CSV (.csv)</button>
+            <button type="button" onClick={event => { exportDocument('xlsx'); event.currentTarget.closest('details')?.removeAttribute('open'); }}>Excel (.xlsx)</button>
+            <button type="button" onClick={event => { exportDocument('pdf'); event.currentTarget.closest('details')?.removeAttribute('open'); }}>PDF (.pdf)</button>
+            <button type="button" onClick={event => { exportDocument('print'); event.currentTarget.closest('details')?.removeAttribute('open'); }}>Print</button>
+          </div>
+        </details>
+      </div>
+      <div className="document-filters">
+        <select aria-label="Search field" value={searchField} onChange={event => setSearchField(event.target.value)}>
+          {columns.map(column => <option key={column.key} value={column.key}>{column.label}</option>)}
+        </select>
+        <input aria-label={`Search ${definition.title.toLowerCase()} records`} value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder={`Search ${definition.title.toLowerCase()} records...`} />
+        <select aria-label="Filter by state" value={statusFilter} onChange={event => { setStatusFilter(event.target.value); setPage(1); }}>
+          <option value="">All states</option><option>Active</option><option>Inactive</option>
+        </select>
+      </div>
     </div>
-    <div className="table-wrap"><table><thead><tr>
-      {fieldFormats.code?.visible !== false && <th onClick={() => { setSortKey('code'); setSortDir(sortDir === 'asc' ? 'desc' : 'asc'); }}>Code</th>}
-      {fieldFormats.name?.visible !== false && <th onClick={() => { setSortKey('name'); setSortDir(sortDir === 'asc' ? 'desc' : 'asc'); }}>Name / Description</th>}
-      {fieldFormats.category?.visible !== false && <th>Category</th>}
-      {fieldFormats.state?.visible !== false && <th>State</th>}
-      <th>Actions</th>
-    </tr></thead><tbody>{visibleRows.map(row => <tr key={row.id || row.code}>
-      {fieldFormats.code?.visible !== false && <td>{row.code || row.id}</td>}
-      {fieldFormats.name?.visible !== false && <td>{row.name || row.fullName || row.organizationName}</td>}
-      {fieldFormats.category?.visible !== false && <td>{row.category || row.department || '-'}</td>}
-      {fieldFormats.state?.visible !== false && <td>{row.state || row.status || 'Active'}</td>}
-      <td><button onClick={() => { setEditing(row); setMainTab('New / Maintain'); setSubTab('General'); }}>View / Edit</button><button className="danger" onClick={() => deleteRecord(row)}>Delete</button></td>
-    </tr>)}</tbody></table>{!visibleRows.length && <div className="empty">No {definition.title.toLowerCase()} records found</div>}</div>
-    <div className="pagination"><button disabled={safePage === 1} onClick={() => setPage(safePage - 1)}>Previous</button><span>Page {safePage} of {pageCount}</span><button disabled={safePage === pageCount} onClick={() => setPage(safePage + 1)}>Next</button></div>
+    {showGrid && <div className="table-wrap document-grid-wrap"><table className="document-grid">
+      <thead><tr>
+        {columns.filter(column => fieldFormats[column.key]?.visible !== false).map(column => <th key={column.key} style={fieldFormats[column.key]?.width ? { width: `${fieldFormats[column.key].width}px` } : undefined}>
+          <button type="button" className="document-sort" onClick={() => { setSortKey(column.key); setSortDir(sortKey === column.key && sortDir === 'asc' ? 'desc' : 'asc'); }}>
+            {column.label}{sortKey === column.key && <span aria-hidden="true">{sortDir === 'asc' ? ' ↑' : ' ↓'}</span>}
+          </button>
+        </th>)}
+        <th>Actions</th>
+      </tr></thead>
+      <tbody>{visibleRows.map(row => {
+        const rowKey = row.id || row.code;
+        const isSelected = selectedRecord?.id === row.id;
+        return <tr key={rowKey} className={isSelected ? 'document-row is-selected' : 'document-row'} aria-selected={isSelected} tabIndex={0}
+          onClick={() => setSelectedRecord(row)}
+          onDoubleClick={() => { setSelectedRecord(row); setViewingRecord(row); setMessage(''); }}
+          onKeyDown={event => {
+            if (event.target !== event.currentTarget) return;
+            if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedRecord(row); }
+          }}>
+          {columns.filter(column => fieldFormats[column.key]?.visible !== false).map(column => {
+            const value = getColumnValue(row, column.key);
+            return <td key={column.key} style={fieldFormats[column.key]?.align ? { textAlign: fieldFormats[column.key].align } : undefined}>
+              {column.key === 'state'
+                ? <span className={`library-state ${String(value).toLowerCase()}`}>{value || '—'}</span>
+                : value || '—'}
+            </td>;
+          })}
+          <td className="document-row-actions">
+            <button type="button" onClick={event => { event.stopPropagation(); setSelectedRecord(row); setViewingRecord(row); setMessage(''); }}>View</button>
+            <button type="button" disabled={!workflow.edit} onClick={event => { event.stopPropagation(); openEditRecord(row); }}>Edit</button>
+            <button type="button" className="danger" disabled={!workflow.delete} onClick={event => { event.stopPropagation(); deleteRecord(row); }}>Delete</button>
+          </td>
+        </tr>;
+      })}</tbody>
+    </table>{!visibleRows.length && <div className="empty">No {definition.title.toLowerCase()} records found</div>}</div>}
+    {showGrid && <div className="document-grid-footer"><span>{documentRows.length} {definition.title.toLowerCase()} record{documentRows.length === 1 ? '' : 's'}</span>
+      <div className="pagination"><button disabled={safePage === 1} onClick={() => setPage(safePage - 1)}>Previous</button><span>Page {safePage} of {pageCount}</span><button disabled={safePage === pageCount} onClick={() => setPage(safePage + 1)}>Next</button></div>
+    </div>}
   </section>;
 
   const saveProperty = (event) => { event.preventDefault(); const form = Object.fromEntries(new FormData(event.currentTarget).entries()); persistModule({ property: { ...property, ...form, allowDuplicateName: form.allowDuplicateName === 'on' } }); setMessage('Property configuration saved.'); };
@@ -372,16 +522,31 @@ export default function SystemLibrary({ moduleKey }) {
   </tr>)}</tbody></table></div><div className="form-actions"><button type="button" onClick={() => persistModule({ fieldFormats: { code: { visible: true, width: 110, align: 'left', search: true, format: 'Text' }, name: { visible: true, width: 180, align: 'left', search: true, format: 'Text' }, category: { visible: true, width: 130, align: 'left', search: true, format: 'Text' }, state: { visible: true, width: 90, align: 'center', search: true, format: 'Text' } } })}>Reset to Default</button><button className="primary">Save Layout</button></div></form>;
 
   return <div className="system-library">
-    <div className="page-heading"><div><p>System Library / {definition.party ? 'Parties' : 'Transactional Articles'}</p><h1>{definition.title} Management</h1></div></div>
-    {message && mainTab !== 'New / Maintain' && <div className="success-banner">{message}</div>}
-    <nav className="library-tabs" aria-label={`${definition.title} module tabs`}>{tabs.map(tab => <button key={tab} className={mainTab === tab ? 'active' : ''} onClick={() => setMainTab(tab)}>{tab}</button>)}</nav>
-    {mainTab === 'New / Maintain' && renderMaintain()}
-    {mainTab === 'Document' && renderDocument()}
+    <div className="page-heading">
+      <div><p>Business Libraries / {definition.title}</p><h1>{mainTab === 'Entry' ? `${editing?.id ? 'Edit' : 'New'} ${definition.title}` : mainTab === 'Window' ? definition.title : `${definition.title} ${mainTab}`}</h1></div>
+      {mainTab === 'Entry' &&       <button type="button" className="document-back-button" onClick={() => { setEditing(null); setMainTab('Window'); }}>Back to Window</button>}
+    </div>
+    {message && mainTab !== 'Entry' && <div className={message.includes('permission') || message.includes('Select a') ? 'error-banner' : 'success-banner'} role="status">{message}</div>}
+    {mainTab !== 'Entry' && <nav className="library-tabs" aria-label={`${definition.title} window sections`}>
+      <button className={mainTab === 'Window' ? 'active' : ''} onClick={() => setMainTab('Window')}>{definition.title}</button>
+      {tabs.map(tab => <button key={tab} className={mainTab === tab ? 'active' : ''} onClick={() => setMainTab(tab)}>{tab}</button>)}
+    </nav>}
+    {mainTab === 'Entry' && renderEntryForm()}
+    {mainTab === 'Window' && renderDocument()}
     {mainTab === 'Property' && renderProperty()}
     {mainTab === 'ID Setting' && renderId()}
     {mainTab === 'Workflow' && renderWorkflow()}
     {mainTab === 'Category' && renderCategory()}
     {mainTab === 'Field Format' && renderFieldFormat()}
+    {viewingRecord && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setViewingRecord(null); }}>
+      <section className="modal wide library-record-modal" role="dialog" aria-modal="true" aria-labelledby="library-record-title">
+        <div className="modal-head"><div><h2 id="library-record-title">{definition.title} Details</h2><p>{viewingRecord.code || viewingRecord.id}</p></div><button type="button" aria-label="Close record details" onClick={() => setViewingRecord(null)}>×</button></div>
+        <dl className="library-record-details">{Object.entries(viewingRecord).filter(([key, value]) => key !== 'id' && value !== '' && value != null && typeof value !== 'object').map(([key, value]) => (
+          <div key={key}><dt>{key.replace(/([A-Z])/g, ' $1').replace(/^./, character => character.toUpperCase())}</dt><dd>{String(value)}</dd></div>
+        ))}</dl>
+        <div className="form-actions"><button type="button" onClick={() => setViewingRecord(null)}>Close</button><button type="button" className="primary" disabled={!workflow.edit} onClick={() => openEditRecord(viewingRecord)}>Edit Record</button></div>
+      </section>
+    </div>}
   </div>;
 }
 
