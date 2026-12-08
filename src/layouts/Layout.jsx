@@ -66,6 +66,7 @@ export default function Layout({ session, onLogout }) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [open, setOpen] = useState({});
+  const [miscSelected, setMiscSelected] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [profilePhoto, setProfilePhoto] = useState(session.photo || '');
   const [photoError, setPhotoError] = useState('');
@@ -84,20 +85,7 @@ export default function Layout({ session, onLogout }) {
 
   useEffect(() => {
     const moduleKey = location.pathname.split('/').pop();
-    if (!moduleKey.startsWith('misc-')) return;
-    const keys = ['c0', 'c0-2'];
-    if (moduleKey.startsWith('misc-inquiry-')
-      || ['misc-unit-of-measurement', 'misc-voucher', 'misc-activity', 'misc-payment-methods'].includes(moduleKey)) {
-      keys.push('inquiry');
-    }
-    if (['misc-inquiry-gender', 'misc-inquiry-employee-identification', 'misc-inquiry-personal-identification-type', 'misc-inquiry-religion'].includes(moduleKey)) {
-      keys.push('inquiry-person');
-    }
-    if (['misc-inquiry-business-type', 'misc-inquiry-organization-identification-type', 'misc-inquiry-organization-unit-type'].includes(moduleKey)) {
-      keys.push('inquiry-organization');
-    }
-    if (['misc-activity', 'misc-payment-methods'].includes(moduleKey)) keys.push('inquiry-voucher');
-    setOpen(current => ({ ...current, ...Object.fromEntries(keys.map(key => [key, true])) }));
+    setMiscSelected(moduleKey.startsWith('misc-'));
   }, [location.pathname]);
 
   const toggle = key => setOpen(v => ({ ...v, [key]: !v[key] }));
@@ -174,7 +162,7 @@ export default function Layout({ session, onLogout }) {
         <nav>
           {menu.map((category, ci) => (
             <div className="nav-category" key={category.title}>
-              <button className="nav-category-title" title={collapsed ? category.title : ''} aria-expanded={!!open[`c${ci}`] && !collapsed} onClick={() => toggle(`c${ci}`)}>
+              <button className={`nav-category-title${category.title === 'Business Operations' ? ' nav-category-title-operations' : ''}`} title={collapsed ? category.title : ''} aria-expanded={!!open[`c${ci}`] && !collapsed} onClick={() => toggle(`c${ci}`)}>
                 <span><SidebarItemIcon icon={category.icon} /></span>{!collapsed && <><b>{category.title}</b><em aria-hidden="true">{open[`c${ci}`] ? <ChevronUp /> : <ChevronDown />}</em></>}
               </button>
               <div className={`nav-collapse nav-category-collapse${open[`c${ci}`] && !collapsed ? ' is-open' : ''}`} aria-hidden={!open[`c${ci}`] || collapsed} inert={!open[`c${ci}`] || collapsed}>
@@ -182,18 +170,24 @@ export default function Layout({ session, onLogout }) {
                   <div className="nav-children">
                     {category.children.map((child, ii) => (
                       <div key={child.title}>
-                        <button className="nav-child-title" aria-expanded={!!open[`c${ci}-${ii}`]} onClick={() => toggle(`c${ci}-${ii}`)}>
-                          <span><SidebarItemIcon icon={child.icon} /></span>{child.title}<em aria-hidden="true">{open[`c${ci}-${ii}`] ? <ChevronUp /> : <ChevronDown />}</em>
-                        </button>
-                        <div className={`nav-collapse${open[`c${ci}-${ii}`] ? ' is-open' : ''}`} aria-hidden={!open[`c${ci}-${ii}`]} inert={!open[`c${ci}-${ii}`]}>
-                          <div className="nav-collapse-inner">
-                            <div className="nav-items">
-                              {child.entries
-                                ? child.entries.map((entry, ei) => renderMiscEntry(entry, `m${ci}-${ii}-${ei}`))
-                                : (child.items || []).map(([title, key, icon]) => <NavLink key={key} to={`/module/${key}`} onClick={() => setMobileMenuOpen(false)}><span><SidebarItemIcon icon={icon || key} /></span>{title}</NavLink>)}
+                        {child.title === 'Miscellaneous'
+                          ? <button className={`nav-child-title${miscSelected ? ' is-selected' : ''}`} aria-pressed={miscSelected} onClick={() => { setMobileMenuOpen(false); navigate('/module/misc-coming-soon'); }}>
+                            <span><SidebarItemIcon icon={child.icon} /></span>{child.title}
+                          </button>
+                          : <>
+                          <button className="nav-child-title" aria-expanded={!!open[`c${ci}-${ii}`]} onClick={() => toggle(`c${ci}-${ii}`)}>
+                            <span><SidebarItemIcon icon={child.icon} /></span>{child.title}<em aria-hidden="true">{open[`c${ci}-${ii}`] ? <ChevronUp /> : <ChevronDown />}</em>
+                          </button>
+                          <div className={`nav-collapse${open[`c${ci}-${ii}`] ? ' is-open' : ''}`} aria-hidden={!open[`c${ci}-${ii}`]} inert={!open[`c${ci}-${ii}`]}>
+                            <div className="nav-collapse-inner">
+                              <div className="nav-items">
+                                {child.entries
+                                  ? child.entries.map((entry, ei) => renderMiscEntry(entry, `m${ci}-${ii}-${ei}`))
+                                  : (child.items || []).map(([title, key, icon]) => <NavLink key={key} to={`/module/${key}`} onClick={() => setMobileMenuOpen(false)}><span><SidebarItemIcon icon={icon || key} /></span>{title}</NavLink>)}
+                              </div>
                             </div>
                           </div>
-                        </div>
+                        </>}
                       </div>
                     ))}
                   </div>

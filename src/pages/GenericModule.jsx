@@ -1,11 +1,11 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import { Construction } from 'lucide-react';
 import { getData, updateData, deleteData, generateReferenceNumber, logActivity, clearData, saveData, getStockBalance, getSession } from '../services/storage';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import SystemLibrary from './SystemLibrary';
-import MiscLibrary from './MiscLibrary';
 
 const configs = {
   item: { title:'Items', section:'items', fields:[['code','Item Code'],['name','Item Name'],['category','Category'],['description','Description'],['unit','Unit'],['minimumStock','Minimum Stock','number'],['maximumStock','Maximum Stock','number'],['reorderLevel','Reorder Level','number'],['barcode','Barcode'],['status','Status','select:Active,Inactive'],['registrationDate','Registration Date','date'],['expiryDate','Expiry Date','date']] },
@@ -38,7 +38,7 @@ export default function GenericModule(){
 
 function ModuleContent({ moduleKey }){
   if(['item','product','service','employee','customer','supplier'].includes(moduleKey)) return <SystemLibrary moduleKey={moduleKey}/>;
-  if(moduleKey.startsWith('misc-')) return <MiscLibrary moduleKey={moduleKey}/>;
+  if(moduleKey.startsWith('misc-')) return <div className="panel misc-disabled-message" role="status"><Construction aria-hidden="true" /><strong>COMING SOON</strong></div>;
   const data=getData();
   const [tick,setTick]=useState(0);
   const [search,setSearch]=useState('');

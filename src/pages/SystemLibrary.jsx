@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ScanBarcode } from 'lucide-react';
 import { getData, generateReferenceNumber, logActivity, saveData, updateData } from '../services/storage';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -7,8 +8,8 @@ import * as XLSX from 'xlsx';
 const libraryKeys = ['item', 'product', 'service', 'employee', 'customer', 'supplier'];
 
 const moduleDefinitions = {
-  item: { title: 'Item', section: 'items', party: false, prefix: 'ITEM', defaults: { code: '', localCode: '', internationalCode: '', name: '', uom: 'Piece', category: 'General', tax: 'VAT 15%', cost: '', sellingPrice: '', priceType: 'After VAT', state: 'Active', description: '' } },
-  product: { title: 'Product', section: 'products', party: false, prefix: 'PROD', defaults: { code: '', localCode: '', internationalCode: '', name: '', uom: 'Piece', category: 'General', tax: 'VAT 15%', cost: '', sellingPrice: '', priceType: 'After VAT', state: 'Active', description: '' } },
+  item: { title: 'Item', section: 'items', party: false, prefix: 'ITEM', defaults: { code: '', barcode: '', name: '', uom: 'Piece', category: 'General', tax: 'VAT 15%', cost: '', sellingPrice: '', priceType: 'After VAT', state: 'Active', description: '' } },
+  product: { title: 'Product', section: 'products', party: false, prefix: 'PROD', defaults: { code: '', barcode: '', name: '', uom: 'Piece', category: 'General', tax: 'VAT 15%', cost: '', sellingPrice: '', priceType: 'After VAT', state: 'Active', description: '' } },
   service: { title: 'Service', section: 'services', party: false, prefix: 'SERV', defaults: { code: '', localCode: '', internationalCode: '', name: '', uom: 'Service', category: 'General', tax: 'VAT 15%', cost: '', sellingPrice: '', priceType: 'After VAT', state: 'Active', description: '' } },
   employee: { title: 'Employee', section: 'employees', party: true, prefix: 'EMP', defaults: { code: '', title: 'Mr.', firstName: '', middleName: '', lastName: '', fullName: '', dateOfBirth: '', nationality: 'Ethiopian', maritalStatus: 'Single', identificationType: 'Ethiopian National ID (Fayda)', identificationNumber: '', state: 'Active', email: '', mobilePhone: '', department: '', position: '' } },
   customer: { title: 'Customer', section: 'customers', party: true, prefix: 'CUS', defaults: { code: '', partyType: 'Personal', title: 'Mr.', firstName: '', middleName: '', lastName: '', organizationName: '', tradeName: '', organizationType: 'Private Limited Company (PLC)', category: 'Regular Customer', name: '', mobilePhone: '', email: '', country: 'Ethiopia', city: '', tinNumber: '', state: 'Active' } },
@@ -284,6 +285,16 @@ export default function SystemLibrary({ moduleKey }) {
           : <input name={name} type={type} defaultValue={editing?.[name] ?? ''} />}
     </label>
   );
+  const renderBarcodeField = () => (
+    <label key="barcode">Barcode
+      <span className="barcode-input-group">
+        <input name="barcode" type="text" placeholder="Enter or scan barcode" defaultValue={editing?.barcode ?? ''} />
+        <button type="button" className="barcode-scan-button" title="Scan Barcode" aria-label="Scan Barcode" disabled>
+          <ScanBarcode aria-hidden="true" />
+        </button>
+      </span>
+    </label>
+  );
 
   const renderEntryForm = () => {
     const secondaryTabs = moduleKey === 'employee' ? ['General', 'Address', 'Bank', 'Attached Documents', 'Career']
@@ -299,8 +310,7 @@ export default function SystemLibrary({ moduleKey }) {
         <div className="form-grid">
           {!moduleKey ? null : renderField('code', 'Code')}
           {moduleKey === 'item' || moduleKey === 'product' || moduleKey === 'service' ? <>
-            {(moduleKey === 'item' || moduleKey === 'product') && renderField('localCode', 'Local Code')}
-            {(moduleKey === 'item' || moduleKey === 'product') && renderField('internationalCode', 'International Code')}
+            {(moduleKey === 'item' || moduleKey === 'product') && renderBarcodeField()}
             {renderField('name', 'Name')}
             {renderField('uom', 'UOM', 'select', ['Piece', 'Box', 'Kg', 'Litre', 'Meter', 'Hour', 'Service'])}
             {renderField('category', 'Category', 'select', categories.filter(category => category.state !== 'Inactive').map(category => category.name))}

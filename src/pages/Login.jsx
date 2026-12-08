@@ -72,10 +72,10 @@ export default function Login({ onLogin }) {
         <div className="login-avatar">A</div>
         {error && <div className="error-banner">{error}</div>}
         <label>{firstRun ? 'Administrator username' : 'Username'}
-          <input value={username} onFocus={() => setActiveField('username')} onChange={e => setUsername(e.target.value)} autoComplete="off" />
+          <input className="login-credential-input" placeholder="Enter username" value={username} onFocus={() => setActiveField('username')} onChange={e => setUsername(e.target.value)} autoComplete="off" />
         </label>
         <label>Password
-          <div className="password-row"><input type={showPassword ? 'text' : 'password'} value={password} onFocus={() => setActiveField('password')} onChange={e => setPassword(e.target.value)} autoComplete="new-password" minLength={firstRun ? 8 : undefined} required /><button type="button" onClick={() => setShowPassword(v => !v)}>{showPassword ? 'Hide' : 'Show'}</button></div>
+          <div className="password-row"><input className="login-credential-input" type={showPassword ? 'text' : 'password'} placeholder="Enter password" value={password} onFocus={() => setActiveField('password')} onChange={e => setPassword(e.target.value)} autoComplete="new-password" minLength={firstRun ? 8 : undefined} required /><button type="button" onClick={() => setShowPassword(v => !v)}>{showPassword ? 'Hide' : 'Show'}</button></div>
         </label>
         {firstRun && <label>Confirm password
           <input type={showPassword ? 'text' : 'password'} value={confirmPassword} onFocus={() => setActiveField('confirmPassword')} onChange={e => setConfirmPassword(e.target.value)} autoComplete="new-password" minLength={8} required />
