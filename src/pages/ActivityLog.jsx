@@ -1,21 +1,87 @@
 import React, { useMemo, useState } from 'react';
-import { getData } from '../services/storage';
+import { getData, getSession, hasPermission } from '../services/storage';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 
-export default function ActivityLog() {
+export default function ActivityLog({ title = 'Activity Log', moduleId = 'activity-log' }) {
   const data = getData();
-  const [search,setSearch]=useState(''); const [employee,setEmployee]=useState('');
-  const [from,setFrom]=useState(''); const [to,setTo]=useState('');
-  const rows = useMemo(() => (data.activities||[]).filter(r =>
-    (!search || JSON.stringify(r).toLowerCase().includes(search.toLowerCase())) &&
-    (!employee || r.employeeName===employee) &&
-    (!from || r.date>=from) && (!to || r.date<=to)
-  ),[data,search,employee,from,to]);
-  const exportExcel=()=>{const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows),'Activity Log'); XLSX.writeFile(wb,'activity-log.xlsx');};
-  const exportPdf=()=>{const doc=new jsPDF(); doc.text('NEXORA Activity Log',14,16); autoTable(doc,{head:[['ID','Employee','Module','Activity','Action','Date','Time']],body:rows.map(r=>[r.id,r.employeeName,r.moduleName,r.description,r.action,r.date,r.time]),startY:22}); doc.save('activity-log.pdf');};
-  return <div><div className="page-heading"><div><p>System</p><h1>Activity Log</h1></div><div className="button-row"><button onClick={exportPdf}>PDF</button><button onClick={exportExcel}>Excel</button><button onClick={()=>window.print()}>Print</button></div></div>
-    <section className="panel"><div className="filter-bar"><input placeholder="Search activities..." value={search} onChange={e=>setSearch(e.target.value)}/><select value={employee} onChange={e=>setEmployee(e.target.value)}><option value="">All employees</option>{[...new Set((data.activities||[]).map(r=>r.employeeName))].map(n=><option key={n}>{n}</option>)}</select><input type="date" value={from} onChange={e=>setFrom(e.target.value)}/><input type="date" value={to} onChange={e=>setTo(e.target.value)}/></div>
-    <div className="table-wrap"><table><thead><tr><th>ID</th><th>Employee</th><th>Username</th><th>Module</th><th>Description</th><th>Action</th><th>Reference</th><th>Date</th><th>Time</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td>{r.id}</td><td>{r.employeeName}</td><td>{r.username}</td><td>{r.moduleName}</td><td>{r.description}</td><td>{r.action}</td><td>{r.reference}</td><td>{r.date}</td><td>{r.time}</td></tr>)}</tbody></table>{!rows.length&&<div className="empty">No activities found</div>}</div></section></div>
+  const username = getSession()?.username;
+  const canPrint = hasPermission(username, moduleId, 'print');
+  const canExport = hasPermission(username, moduleId, 'export');
+  const [search, setSearch] = useState('');
+  const [user, setUser] = useState('');
+  const [department, setDepartment] = useState('');
+  const [module, setModule] = useState('');
+  const [action, setAction] = useState('');
+  const [status, setStatus] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+
+  const usersByName = new Map((data.users || []).map(account => [account.username?.toLowerCase(), account]));
+  const employeesByUsername = new Map((data.employees || []).filter(employee => employee.username)
+    .map(employee => [employee.username.toLowerCase(), employee]));
+  const normalizedRows = (data.activities || []).map(row => {
+    const account = usersByName.get(String(row.username || '').toLowerCase());
+    const employee = employeesByUsername.get(String(row.username || '').toLowerCase());
+    return {
+      ...row,
+      employeeName: row.employeeName || account?.employeeName || employee?.fullName || row.username || 'Unknown user',
+      department: row.department || account?.department || employee?.department || '—',
+      status: row.status || 'Success'
+    };
+  });
+  const rows = useMemo(() => normalizedRows.filter(row => {
+    const queryMatch = !search || JSON.stringify(row).toLowerCase().includes(search.toLowerCase());
+    return queryMatch
+      && (!user || row.username === user)
+      && (!department || row.department === department)
+      && (!module || row.moduleName === module)
+      && (!action || row.action === action)
+      && (!status || row.status === status)
+      && (!from || row.date >= from)
+      && (!to || row.date <= to);
+  }), [normalizedRows, search, user, department, module, action, status, from, to]);
+
+  const exportExcel = () => {
+    if (!canExport) return;
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Activity Log');
+    XLSX.writeFile(wb, 'activity-log.xlsx');
+  };
+  const exportPdf = () => {
+    if (!canExport) return;
+    const doc = new jsPDF();
+    doc.text(`NEXORA ${title}`, 14, 16);
+    autoTable(doc, {
+      head: [['User', 'Department', 'Activity', 'Module', 'Action', 'Date', 'Time', 'Status']],
+      body: rows.map(row => [row.username, row.department, row.description, row.moduleName, row.action, row.date, row.time, row.status]),
+      startY: 22
+    });
+    doc.save(`${title.toLowerCase().replace(/\s+/g, '-')}.pdf`);
+  };
+
+  return <div>
+    <div className="page-heading"><div><p>System</p><h1>{title}</h1></div><div className="button-row">
+      <button disabled={!canExport} onClick={exportPdf}>PDF</button>
+      <button disabled={!canExport} onClick={exportExcel}>Excel</button>
+      <button disabled={!canPrint} onClick={() => window.print()}>Print</button>
+    </div></div>
+    <section className="panel">
+      <p className="settings-help">Activity history records what users actually did; it is separate from permissions that define what they can do. Frontend permissions are for demonstration until server authorization is implemented.</p>
+      <div className="filter-bar access-filters">
+        <input aria-label="Search activities" placeholder="Search activities..." value={search} onChange={event => setSearch(event.target.value)} />
+        <select aria-label="Filter by user" value={user} onChange={event => setUser(event.target.value)}><option value="">All users</option>{[...new Set(normalizedRows.map(row => row.username).filter(Boolean))].map(name => <option key={name}>{name}</option>)}</select>
+        <select aria-label="Filter by department" value={department} onChange={event => setDepartment(event.target.value)}><option value="">All departments</option>{[...new Set(normalizedRows.map(row => row.department).filter(Boolean))].map(name => <option key={name}>{name}</option>)}</select>
+        <select aria-label="Filter by module" value={module} onChange={event => setModule(event.target.value)}><option value="">All modules</option>{[...new Set(normalizedRows.map(row => row.moduleName).filter(Boolean))].map(name => <option key={name}>{name}</option>)}</select>
+        <select aria-label="Filter by action" value={action} onChange={event => setAction(event.target.value)}><option value="">All actions</option>{[...new Set(normalizedRows.map(row => row.action).filter(Boolean))].map(name => <option key={name}>{name}</option>)}</select>
+        <select aria-label="Filter by status" value={status} onChange={event => setStatus(event.target.value)}><option value="">All statuses</option>{[...new Set(normalizedRows.map(row => row.status).filter(Boolean))].map(name => <option key={name}>{name}</option>)}</select>
+        <label>From<input type="date" value={from} onChange={event => setFrom(event.target.value)} /></label>
+        <label>To<input type="date" value={to} onChange={event => setTo(event.target.value)} /></label>
+      </div>
+      <div className="table-wrap"><table><thead><tr><th>User</th><th>Department</th><th>Activity</th><th>Module</th><th>Action</th><th>Date</th><th>Time</th><th>Status</th></tr></thead><tbody>
+        {rows.map(row => <tr key={row.id}><td>{row.employeeName}<small className="access-secondary">{row.username}</small></td><td>{row.department}</td><td>{row.description}</td><td>{row.moduleName}</td><td>{row.action}</td><td>{row.date}</td><td>{row.time}</td><td>{row.status}</td></tr>)}
+      </tbody></table>{!rows.length && <div className="empty">No activities found</div>}</div>
+    </section>
+  </div>;
 }

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Keyboard } from 'lucide-react';
-import { getData, saveData, startSession } from '../services/storage';
+import { getData, getPasswordPolicy, saveData, startSession, validatePassword } from '../services/storage';
 import AppFooter from '../components/AppFooter';
 
 export default function Login({ onLogin }) {
@@ -13,6 +13,7 @@ export default function Login({ onLogin }) {
   const [shift, setShift] = useState(false);
   const [activeField, setActiveField] = useState('username');
   const [error, setError] = useState('');
+  const passwordPolicy = getPasswordPolicy(getData().settings);
 
   const submit = e => {
     e.preventDefault();
@@ -20,7 +21,8 @@ export default function Login({ onLogin }) {
     if (firstRun) {
       const accountName = username.trim();
       if (!accountName) { setError('Enter an administrator username.'); return; }
-      if (password.length < 8) { setError('Password must contain at least 8 characters.'); return; }
+      const passwordError = validatePassword(password, passwordPolicy);
+      if (passwordError) { setError(passwordError); return; }
       if (password !== confirmPassword) { setError('Passwords do not match.'); return; }
       const user = { username: accountName, password, employeeName: 'System Administrator', role: 'System Administrator', photo: '' };
       data.users = [user];
@@ -34,6 +36,10 @@ export default function Login({ onLogin }) {
     }
     const user = data.users.find(u => u.username.toLowerCase() === username.toLowerCase() && u.password === password);
     if (!user) { setError('Invalid username or password.'); return; }
+    if (user.isActive === false || String(user.status || user.state || 'Active').toLowerCase() === 'inactive') {
+      setError('This account is inactive. Contact a system administrator.');
+      return;
+    }
     onLogin(startSession(user));
   };
 
@@ -75,10 +81,10 @@ export default function Login({ onLogin }) {
           <input className="login-credential-input" placeholder="Enter username" value={username} onFocus={() => setActiveField('username')} onChange={e => setUsername(e.target.value)} autoComplete="off" />
         </label>
         <label>Password
-          <div className="password-row"><input className="login-credential-input" type={showPassword ? 'text' : 'password'} placeholder="Enter password" value={password} onFocus={() => setActiveField('password')} onChange={e => setPassword(e.target.value)} autoComplete="new-password" minLength={firstRun ? 8 : undefined} required /><button type="button" onClick={() => setShowPassword(v => !v)}>{showPassword ? 'Hide' : 'Show'}</button></div>
+          <div className="password-row"><input className="login-credential-input" type={showPassword ? 'text' : 'password'} placeholder="Enter password" value={password} onFocus={() => setActiveField('password')} onChange={e => setPassword(e.target.value)} autoComplete="new-password" minLength={firstRun ? passwordPolicy.minLength : undefined} required /><button type="button" onClick={() => setShowPassword(v => !v)}>{showPassword ? 'Hide' : 'Show'}</button></div>
         </label>
         {firstRun && <label>Confirm password
-          <input type={showPassword ? 'text' : 'password'} value={confirmPassword} onFocus={() => setActiveField('confirmPassword')} onChange={e => setConfirmPassword(e.target.value)} autoComplete="new-password" minLength={8} required />
+          <input type={showPassword ? 'text' : 'password'} value={confirmPassword} onFocus={() => setActiveField('confirmPassword')} onChange={e => setConfirmPassword(e.target.value)} autoComplete="new-password" minLength={passwordPolicy.minLength} required />
         </label>}
         <button className="primary login-button" type="submit">{firstRun ? 'Create administrator' : 'Login'}</button>
       </form>

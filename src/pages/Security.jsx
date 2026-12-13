@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { getData, saveData, logActivity } from '../services/storage';
+import { getData, getPasswordPolicy, saveData, logActivity, validatePassword } from '../services/storage';
 
 export default function Security({ session }) {
   const [form,setForm]=useState({oldPassword:'',newPassword:'',confirmPassword:''});
@@ -8,7 +8,8 @@ export default function Security({ session }) {
     e.preventDefault();
     const data=getData(); const user=data.users.find(u=>u.username===session.username);
     if(!user||user.password!==form.oldPassword){setMessage('The old password is incorrect.');return;}
-    if(form.newPassword.length<8){setMessage('New password must contain at least 8 characters.');return;}
+    const passwordError=validatePassword(form.newPassword,getPasswordPolicy(data.settings));
+    if(passwordError){setMessage(passwordError.replace(/^Password/, 'New password'));return;}
     if(form.newPassword!==form.confirmPassword){setMessage('New password and confirmation do not match.');return;}
     user.password=form.newPassword; saveData(data); logActivity('Password changed','Security','Update');
     setForm({oldPassword:'',newPassword:'',confirmPassword:''}); setMessage('Password updated for this demonstration account.');

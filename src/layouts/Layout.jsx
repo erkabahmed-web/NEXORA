@@ -1,12 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity, BarChart3, Bell, Building2, CalendarClock, CalendarDays, ChevronDown, ChevronUp,
   CircleDollarSign, CreditCard, Database, FileText, Globe2, LayoutDashboard, LibraryBig, ListChecks,
   LogOut, Menu, MessageSquare, Package, Pencil, ReceiptText, Ruler, Search, Settings2, ShieldCheck,
-  ShoppingCart, UserRound, UsersRound, Workflow
+  Settings, ShoppingCart, UserRound, UsersRound, Workflow
 } from 'lucide-react';
-import { getData, refreshNotifications, saveData, logActivity } from '../services/storage';
+import {
+  getData, getEffectivePermissions, isCompanyModuleActive, refreshNotifications, saveData,
+  logActivity, STORAGE_KEY
+} from '../services/storage';
 import { ethiopianMonths, gregorianToEthiopian } from '../utils/calendar';
 import AppFooter from '../components/AppFooter';
 
@@ -20,32 +23,13 @@ const menu = [
     ]},
     { title: 'Miscellaneous', icon: 'misc', entries: [
       { title: 'Accounting Period', key: 'misc-accounting-period', icon: 'accounting' },
-      { title: 'Cart', key: 'misc-cart', icon: 'cart' },
-      { title: 'Countries and Languages', key: 'misc-countries-languages', icon: 'countries' },
-      { title: 'Currency', key: 'misc-currency', icon: 'currency' },
-      { title: 'Inquiry', id: 'inquiry', icon: 'inquiry', children: [
-        { title: 'Person', id: 'inquiry-person', icon: 'person', children: [
-          { title: 'Gender', key: 'misc-inquiry-gender' },
-          { title: 'Employee Identification', key: 'misc-inquiry-employee-identification' },
-          { title: 'Personal Identification Type', key: 'misc-inquiry-personal-identification-type' },
-          { title: 'Religion', key: 'misc-inquiry-religion' }
-        ]},
-        { title: 'Organization', id: 'inquiry-organization', icon: 'organization', children: [
-          { title: 'Business Type', key: 'misc-inquiry-business-type' },
-          { title: 'Organization Identification Type', key: 'misc-inquiry-organization-identification-type' },
-          { title: 'Organization Unit Type', key: 'misc-inquiry-organization-unit-type' }
-        ]},
-        { title: 'UOM', key: 'misc-unit-of-measurement', icon: 'uom' },
-        { title: 'Voucher', id: 'inquiry-voucher', icon: 'voucher', children: [
-          { title: 'Activity', key: 'misc-activity', icon: 'activity' },
-          { title: 'Payment Methods', key: 'misc-payment-methods', icon: 'payment' }
-        ]}
-      ]}
+      { title: 'Store', key: 'misc-store', icon: 'store' },
+      { title: 'Unit of Measurement', key: 'misc-unit-of-measurement', icon: 'uom' }
     ]}
   ]},
   { title: 'Business Operations', icon: 'operations', children: [
     { title: 'Sales', icon: 'sales', items: [
-      ['Cash Sales', 'cash-sales'], ['Credit Sales', 'credit-sales'], ['Sales Adjustment', 'sales-adjustment'], ['Sales Return', 'sales-return']
+      ['Prepare Vouchers', 'sales-vouchers'], ['Cash Sales', 'cash-sales'], ['Credit Sales', 'credit-sales'], ['Sales Adjustment', 'sales-adjustment'], ['Sales Return', 'sales-return']
     ]},
     { title: 'Inventory', icon: 'inventory', items: [
       ['Purchase Order', 'purchase-order'], ['Goods Receiving', 'goods-receiving'], ['Store Request', 'store-request'], ['Store Issue', 'store-issue'],
@@ -62,7 +46,20 @@ const menu = [
   ]}
 ];
 
-export default function Layout({ session, onLogout }) {
+const systemSettingsMenu = [
+  ['General Settings', 'general-settings'],
+  ['Security & User Management', 'security-user-management'],
+  ['Roles & Permissions', 'roles-permissions'],
+  ['Department Management', 'department-management'],
+  ['System Licence & Subscription', 'system-licence-subscription'],
+  ['Company Preferences', 'company-preferences'],
+  ['Notification Settings', 'notification-settings'],
+  ['Backup & Restore', 'backup-restore'],
+  ['Audit Logs', 'audit-logs'],
+  ['System Information', 'system-information']
+];
+
+export default function Layout({ session, onLogout, companyPreferences, accessRevision }) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [open, setOpen] = useState({});
@@ -70,26 +67,53 @@ export default function Layout({ session, onLogout }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const [profilePhoto, setProfilePhoto] = useState(session.photo || '');
   const [photoError, setPhotoError] = useState('');
+  const [liveData, setLiveData] = useState(() => getData());
   const photoInput = useRef(null);
-  const data = getData();
-  refreshNotifications();
-  const liveData = getData();
   const location = useLocation();
   const navigate = useNavigate();
-  const unreadMessages = (liveData.messages || []).filter(m => !m.read).length;
-  const unreadNotifications = (liveData.notifications || []).filter(n => !n.read).length;
+  const permissions = useMemo(
+    () => getEffectivePermissions(session.username),
+    [session.username, liveData, accessRevision]
+  );
+  const canView = moduleId => permissions[moduleId]?.view === true;
+  const accessibleSettings = systemSettingsMenu.filter(([, section]) => canView(`settings-${section}`));
+  const hasSettingsAccess = canView('settings') || accessibleSettings.length > 0;
+  const settingsHome = canView('settings') ? '/settings' : `/settings/${accessibleSettings[0]?.[1] || 'general-settings'}`;
+  const unreadMessages = useMemo(() => (liveData.messages || []).filter(message => !message.read).length, [liveData.messages]);
+  const unreadNotifications = useMemo(() => (liveData.notifications || []).filter(notification => !notification.read).length, [liveData.notifications]);
   const today = new Date();
   const ethiopianToday = gregorianToEthiopian(today);
   const gregorianLabel = today.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   const ethiopianLabel = `${ethiopianToday.day} ${ethiopianMonths[ethiopianToday.month - 1]} ${ethiopianToday.year}`;
 
   useEffect(() => {
+    refreshNotifications();
+    setLiveData(getData());
     const moduleKey = location.pathname.split('/').pop();
     setMiscSelected(moduleKey.startsWith('misc-'));
+    if (location.pathname.startsWith('/settings/')) {
+      setOpen(current => ({ ...current, systemSettings: true }));
+    }
+    if (['misc-accounting-period', 'misc-store', 'misc-unit-of-measurement'].includes(moduleKey)) {
+      setOpen(current => ({ ...current, c0: true, 'c0-2': true }));
+    }
   }, [location.pathname]);
 
+  useEffect(() => {
+    const refreshFromOtherTab = event => {
+      if (event.key === STORAGE_KEY) setLiveData(getData());
+    };
+    window.addEventListener('storage', refreshFromOtherTab);
+    return () => window.removeEventListener('storage', refreshFromOtherTab);
+  }, []);
+
   const toggle = key => setOpen(v => ({ ...v, [key]: !v[key] }));
+  const toggleSystemSettings = event => {
+    toggle('systemSettings');
+    if (event.target.closest('a')) setMobileMenuOpen(false);
+  };
   const renderMiscEntry = (entry, key, depth = 0) => {
+    if (entry.key && !canView(entry.key)) return null;
     if (entry.key) return <NavLink className={depth === 0 ? undefined : 'nav-nested-link'} key={key} to={`/module/${entry.key}`} onClick={() => setMobileMenuOpen(false)}>
       <span><SidebarItemIcon icon={entry.icon || entry.key} /></span>{entry.title}
     </NavLink>;
@@ -160,6 +184,25 @@ export default function Layout({ session, onLogout }) {
         <div className="brand"><span className="brand-mark">N</span>{!collapsed && <b>NEXORA</b>}</div>
         <button className="hamburger" onClick={toggleSidebar} aria-label={mobileMenuOpen ? 'Close navigation' : 'Toggle sidebar'}><Menu className="nav-icon" aria-hidden="true" /></button>
         <nav>
+          {hasSettingsAccess && (
+            <div className="nav-category system-settings-category">
+              <div className={`system-settings-heading${open.systemSettings && !collapsed ? ' is-expanded' : ''}`} onClick={toggleSystemSettings}>
+                <NavLink to={settingsHome} end className={({ isActive }) => `system-settings-link${isActive ? ' active' : ''}`} title={collapsed ? 'System Settings' : ''}>
+                  <span><Settings className="nav-icon" aria-hidden="true" /></span>{!collapsed && <b>System Settings</b>}
+                </NavLink>
+                {!collapsed && <button type="button" className="system-settings-toggle" aria-label="Toggle System Settings submenu" aria-expanded={!!open.systemSettings}>
+                  {open.systemSettings ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+                </button>}
+              </div>
+              <div className={`nav-collapse${open.systemSettings && !collapsed ? ' is-open' : ''}`} aria-hidden={!open.systemSettings || collapsed} inert={!open.systemSettings || collapsed}>
+                <div className="nav-collapse-inner">
+                  <div className="nav-items system-settings-items">
+                    {accessibleSettings.map(([title, section]) => <NavLink key={section} to={`/settings/${section}`} onClick={() => setMobileMenuOpen(false)}>{title}</NavLink>)}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
           {menu.map((category, ci) => (
             <div className="nav-category" key={category.title}>
               <button className={`nav-category-title${category.title === 'Business Operations' ? ' nav-category-title-operations' : ''}`} title={collapsed ? category.title : ''} aria-expanded={!!open[`c${ci}`] && !collapsed} onClick={() => toggle(`c${ci}`)}>
@@ -168,28 +211,28 @@ export default function Layout({ session, onLogout }) {
               <div className={`nav-collapse nav-category-collapse${open[`c${ci}`] && !collapsed ? ' is-open' : ''}`} aria-hidden={!open[`c${ci}`] || collapsed} inert={!open[`c${ci}`] || collapsed}>
                 <div className="nav-collapse-inner">
                   <div className="nav-children">
-                    {category.children.map((child, ii) => (
-                      <div key={child.title}>
-                        {child.title === 'Miscellaneous'
-                          ? <button className={`nav-child-title${miscSelected ? ' is-selected' : ''}`} aria-pressed={miscSelected} onClick={() => { setMobileMenuOpen(false); navigate('/module/misc-coming-soon'); }}>
-                            <span><SidebarItemIcon icon={child.icon} /></span>{child.title}
-                          </button>
-                          : <>
-                          <button className="nav-child-title" aria-expanded={!!open[`c${ci}-${ii}`]} onClick={() => toggle(`c${ci}-${ii}`)}>
-                            <span><SidebarItemIcon icon={child.icon} /></span>{child.title}<em aria-hidden="true">{open[`c${ci}-${ii}`] ? <ChevronUp /> : <ChevronDown />}</em>
-                          </button>
-                          <div className={`nav-collapse${open[`c${ci}-${ii}`] ? ' is-open' : ''}`} aria-hidden={!open[`c${ci}-${ii}`]} inert={!open[`c${ci}-${ii}`]}>
-                            <div className="nav-collapse-inner">
-                              <div className="nav-items">
-                                {child.entries
-                                  ? child.entries.map((entry, ei) => renderMiscEntry(entry, `m${ci}-${ii}-${ei}`))
-                                  : (child.items || []).map(([title, key, icon]) => <NavLink key={key} to={`/module/${key}`} onClick={() => setMobileMenuOpen(false)}><span><SidebarItemIcon icon={icon || key} /></span>{title}</NavLink>)}
-                              </div>
+                    {category.children.map((child, ii) => {
+                      const childKey = `c${ci}-${ii}`;
+                      const availableItems = (child.items || []).filter(([, key]) =>
+                        isCompanyModuleActive(companyPreferences, key) && canView(key)
+                      );
+                      if (child.items && !availableItems.length) return null;
+                      if (child.entries && !child.entries.some(entry => canView(entry.key))) return null;
+                      return <div key={child.title}>
+                        <button className={`nav-child-title${child.title === 'Miscellaneous' && miscSelected ? ' is-selected' : ''}`} aria-expanded={!!open[childKey]} onClick={() => { toggle(childKey); if (child.title === 'Miscellaneous') setMobileMenuOpen(false); }}>
+                          <span><SidebarItemIcon icon={child.icon} /></span>{child.title}<em aria-hidden="true">{open[childKey] ? <ChevronUp /> : <ChevronDown />}</em>
+                        </button>
+                        <div className={`nav-collapse${open[childKey] ? ' is-open' : ''}`} aria-hidden={!open[childKey]} inert={!open[childKey]}>
+                          <div className="nav-collapse-inner">
+                            <div className="nav-items">
+                              {child.entries
+                                ? child.entries.map((entry, ei) => renderMiscEntry(entry, `m${ci}-${ii}-${ei}`))
+                                : availableItems.map(([title, key, icon]) => <NavLink key={key} to={`/module/${key}`} onClick={() => setMobileMenuOpen(false)}><span><SidebarItemIcon icon={icon || key} /></span>{title}</NavLink>)}
                             </div>
                           </div>
-                        </>}
-                      </div>
-                    ))}
+                        </div>
+                      </div>;
+                    })}
                   </div>
                 </div>
               </div>
@@ -205,20 +248,20 @@ export default function Layout({ session, onLogout }) {
             <span className="welcome-dates"><span><b>GC</b>{gregorianLabel}</span><span><b>EC</b>{ethiopianLabel}</span></span>
           </div>
           <nav className="top-nav">
-            <NavLink to="/dashboard"><LayoutDashboard className="nav-icon" aria-hidden="true" />Dashboard</NavLink>
-            <NavLink to="/calendar"><CalendarDays className="nav-icon" aria-hidden="true" />Calendar</NavLink>
-            <NavLink to="/activity-log"><Activity className="nav-icon" aria-hidden="true" />Activity Log</NavLink>
-            <NavLink to="/security"><ShieldCheck className="nav-icon" aria-hidden="true" />Security</NavLink>
+            {canView('dashboard') && <NavLink to="/dashboard"><LayoutDashboard className="nav-icon" aria-hidden="true" />Dashboard</NavLink>}
+            {canView('calendar') && <NavLink to="/calendar"><CalendarDays className="nav-icon" aria-hidden="true" />Calendar</NavLink>}
+            {canView('activity-log') && <NavLink to="/activity-log"><Activity className="nav-icon" aria-hidden="true" />Activity Log</NavLink>}
+            {canView('security') && <NavLink to="/security"><ShieldCheck className="nav-icon" aria-hidden="true" />Security</NavLink>}
           </nav>
           <div className="top-actions">
-            <button className="utility-button" title="Messages" aria-label="Messages" onClick={() => navigate('/module/messages')}>
+            {canView('messages') && <button className="utility-button" title="Messages" aria-label="Messages" onClick={() => navigate('/module/messages')}>
               <MessageSquare className="nav-icon" aria-hidden="true" />
               {unreadMessages > 0 && <b>{unreadMessages}</b>}
-            </button>
-            <button className="utility-button" title="Notifications" aria-label="Notifications" onClick={() => navigate('/module/notifications')}>
+            </button>}
+            {canView('notifications') && <button className="utility-button" title="Notifications" aria-label="Notifications" onClick={() => navigate('/module/notifications')}>
               <Bell className="nav-icon" aria-hidden="true" />
               {unreadNotifications > 0 && <b>{unreadNotifications}</b>}
-            </button>
+            </button>}
             <button className={`profile-button ${profileOpen ? 'is-open' : ''}`} onClick={() => setProfileOpen(v => !v)} aria-expanded={profileOpen} aria-label="Open user profile">
               <span className="avatar profile-avatar">{profilePhoto ? <img src={profilePhoto} alt="" /> : session.employeeName?.[0] || 'U'}<span className="online-indicator"></span></span>
               <span className="profile-text"><b>{session.employeeName}</b><small>{session.role}</small></span>
@@ -234,8 +277,8 @@ export default function Layout({ session, onLogout }) {
               </div>
               <button className="change-photo-action" onClick={() => photoInput.current?.click()}>＋ Change profile photo</button>
               {photoError && <p className="profile-photo-error" role="alert">{photoError}</p>}
-              <button onClick={() => { setProfileOpen(false); navigate('/module/settings'); }}><span><Settings2 aria-hidden="true" /></span>Application Settings</button>
-              <button onClick={() => { setProfileOpen(false); navigate('/module/backup'); }}><span><Database aria-hidden="true" /></span>Backup & Restore</button>
+              {canView('settings') && <button onClick={() => { setProfileOpen(false); navigate('/settings'); }}><span><Settings2 aria-hidden="true" /></span>Application Settings</button>}
+              {canView('backup') && <button onClick={() => { setProfileOpen(false); navigate('/module/backup'); }}><span><Database aria-hidden="true" /></span>Backup & Restore</button>}
               <button className="logout-action" onClick={onLogout}><span><LogOut aria-hidden="true" /></span>Logout</button>
             </div>}
           </div>
@@ -248,7 +291,7 @@ export default function Layout({ session, onLogout }) {
 }
 
 const sidebarIcons = {
-  library: LibraryBig, operations: Workflow, reports: BarChart3, trade: Package, entities: Building2, misc: Settings2,
+  library: LibraryBig, operations: Workflow, reports: BarChart3, trade: Package, entities: Building2, misc: Settings2, store: Building2,
   accounting: CalendarClock, cart: ShoppingCart, countries: Globe2, currency: CircleDollarSign, inquiry: Search,
   person: UserRound, organization: Building2, uom: Ruler, voucher: ReceiptText, activity: Activity, payment: CreditCard,
   sales: ShoppingCart, inventory: Package, 'sales-report': BarChart3, 'inventory-report': ListChecks,
@@ -256,7 +299,7 @@ const sidebarIcons = {
   'misc-inquiry-gender': UsersRound, 'misc-inquiry-employee-identification': UserRound,
   'misc-inquiry-personal-identification-type': FileText, 'misc-inquiry-religion': UsersRound,
   'misc-inquiry-business-type': Building2, 'misc-inquiry-organization-identification-type': FileText,
-  'misc-inquiry-organization-unit-type': Building2, 'cash-sales': ShoppingCart, 'credit-sales': CreditCard,
+  'misc-inquiry-organization-unit-type': Building2,   'sales-vouchers': ReceiptText, 'cash-sales': ShoppingCart, 'credit-sales': CreditCard,
   'sales-adjustment': FileText, 'sales-return': ShoppingCart, 'purchase-order': FileText,
   'goods-receiving': Package, 'store-request': ListChecks, 'store-issue': Package,
   'store-transfer': Workflow, 'store-return': Workflow, 'stock-adjustment': Settings2,

@@ -1,9 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { ScanBarcode } from 'lucide-react';
-import { getData, generateReferenceNumber, logActivity, saveData, updateData } from '../services/storage';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
+import { getActiveDepartments, getData, getSession, generateReferenceNumber, hasPermission, logActivity, saveData, updateData } from '../services/storage';
 
 const libraryKeys = ['item', 'product', 'service', 'employee', 'customer', 'supplier'];
 
@@ -67,12 +64,44 @@ function makeId(prefix, setting) {
   return `${prefix}${separator}${String(start).padStart(digits, '0')}`;
 }
 
+function findStoreByIdentity(stores, identity) {
+  if (!identity) return null;
+  const normalizedIdentity = String(identity).trim().toLowerCase();
+  return (stores || []).find(store =>
+    [store.id, store.code, store.name].some(value =>
+      value != null && String(value).trim().toLowerCase() === normalizedIdentity
+    )
+  ) || null;
+}
+
+function storeMatches(balanceStore, store) {
+  if (!store) return false;
+  const values = [store.id, store.code, store.name]
+    .filter(value => value != null)
+    .map(value => String(value).trim().toLowerCase());
+  return values.includes(String(balanceStore || '').trim().toLowerCase());
+}
+
+function findRecordByIdentity(records, identity) {
+  if (!identity) return null;
+  const normalizedIdentity = String(identity).trim().toLowerCase();
+  return (records || []).find(record =>
+    [record.id, record.code, record.name].some(value =>
+      value != null && String(value).trim().toLowerCase() === normalizedIdentity
+    )
+  ) || null;
+}
+
 export default function SystemLibrary({ moduleKey }) {
   if (!libraryKeys.includes(moduleKey)) return null;
   const definition = moduleDefinitions[moduleKey];
-  const data = getData();
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const data = useMemo(() => getData(), [refreshVersion]);
   const library = data.systemLibrary || {};
   const moduleData = library[moduleKey] || {};
+  const uomRecords = data.miscLibraries?.unitsOfMeasurement || [];
+  const activeUomRecords = uomRecords.filter(unit => String(unit.status || 'Active').toLowerCase() !== 'inactive' && unit.name);
+  const activeUomNames = activeUomRecords.map(unit => unit.name);
   const [mainTab, setMainTab] = useState('Window');
   const [subTab, setSubTab] = useState('General');
   const [partyType, setPartyType] = useState('Personal');
@@ -86,46 +115,60 @@ export default function SystemLibrary({ moduleKey }) {
   const [sortKey, setSortKey] = useState('code');
   const [sortDir, setSortDir] = useState('asc');
   const [page, setPage] = useState(1);
-  const [refreshVersion, setRefreshVersion] = useState(0);
   const [message, setMessage] = useState('');
-  const [balanceRows, setBalanceRows] = useState(moduleData.balances || []);
+  const [balanceForm, setBalanceForm] = useState(null);
+  const [selectedBalanceId, setSelectedBalanceId] = useState('');
+  const [balanceSearch, setBalanceSearch] = useState('');
+  const [balanceStoreFilter, setBalanceStoreFilter] = useState('');
+  const [balancePeriodFilter, setBalancePeriodFilter] = useState('');
   const [attachments, setAttachments] = useState(moduleData.attachments || []);
   const fileInput = useRef(null);
   const property = moduleData.property || { allowDuplicateName: false, categoryDepth: 3, defaultState: 'Active', defaultTax: 'VAT 15%', maintainCase: 'Original', defaultDocument: 'Standard', defaultUOM: 'Piece', requiredFields: 'Name, Category, State' };
   const idSetting = moduleData.idSetting || { prefix: definition.prefix, startingNumber: 1, digits: 5, separator: '-', mode: 'Automatic' };
   const categories = moduleData.categories || defaultCategories[moduleKey].map((name, index) => ({ id: `${moduleKey}-CAT-${index + 1}`, code: `CAT-${index + 1}`, name, parent: '', description: '', state: 'Active', createdDate: new Date().toISOString().slice(0, 10) }));
-  const workflow = moduleData.workflow || { user: 'SYSTEM ADMIN', role: 'System Administrator', view: true, create: true, edit: true, delete: true, approve: true, export: true, print: true };
+  const configuredWorkflow = moduleData.workflow || { user: 'SYSTEM ADMIN', role: 'System Administrator', view: true, create: true, edit: true, delete: true, approve: true, export: true, print: true };
+  const currentUsername = getSession()?.username;
+  const workflow = {
+    ...configuredWorkflow,
+    view: configuredWorkflow.view && hasPermission(currentUsername, moduleKey, 'view'),
+    create: configuredWorkflow.create && hasPermission(currentUsername, moduleKey, 'create'),
+    edit: configuredWorkflow.edit && hasPermission(currentUsername, moduleKey, 'edit'),
+    delete: configuredWorkflow.delete && hasPermission(currentUsername, moduleKey, 'delete'),
+    approve: configuredWorkflow.approve && hasPermission(currentUsername, moduleKey, 'approve'),
+    export: configuredWorkflow.export && hasPermission(currentUsername, moduleKey, 'export'),
+    print: configuredWorkflow.print && hasPermission(currentUsername, moduleKey, 'print'),
+    manage: hasPermission(currentUsername, moduleKey, 'manage'),
+    configure: hasPermission(currentUsername, moduleKey, 'configure')
+  };
+  const visibleTabs = workflow.configure ? tabs : [];
   const fieldFormats = moduleData.fieldFormats || { code: { visible: true, width: 110, align: 'left', search: true, format: 'Text' }, name: { visible: true, width: 180, align: 'left', search: true, format: 'Text' }, category: { visible: true, width: 130, align: 'left', search: true, format: 'Text' }, state: { visible: true, width: 90, align: 'center', search: true, format: 'Text' } };
 
   const persistModule = (patch) => {
+    const configurationKeys = ['property', 'idSetting', 'workflow', 'fieldFormats', 'categories'];
+    if (configurationKeys.some(key => Object.prototype.hasOwnProperty.call(patch, key)) && !workflow.configure) {
+      setMessage('You do not have permission to configure this module.');
+      return false;
+    }
     const current = getData();
     const systemLibrary = current.systemLibrary || {};
     const existing = systemLibrary[moduleKey] || {};
     current.systemLibrary = { ...systemLibrary, [moduleKey]: { ...existing, ...patch } };
     saveData(current);
+    setRefreshVersion(version => version + 1);
+    return true;
   };
 
-  useEffect(() => {
-    setEditing(null);
-    setViewingRecord(null);
-    setSelectedRecord(null);
-    setMainTab('Window');
-    setSubTab('General');
-    setSearch('');
-    setStatusFilter('');
-    setPage(1);
-    setShowGrid(true);
-    setMessage('');
-    setBalanceRows(moduleData.balances || []);
-    setAttachments(moduleData.attachments || []);
-  }, [moduleKey]);
-
-  const records = useMemo(() => getData()[definition.section] || [], [definition.section, refreshVersion]);
+  const records = useMemo(() => data[definition.section] || [], [data, definition.section]);
   const newRecord = () => {
+    const defaults = { ...definition.defaults };
+    if (moduleKey === 'item' || moduleKey === 'product') {
+      const preferredUom = activeUomRecords.find(unit => unit.name === property.defaultUOM)?.name;
+      defaults.uom = preferredUom || activeUomNames[0] || '';
+    }
     if (idSetting.mode === 'Manual') {
-      setEditing({ ...definition.defaults, code: '' });
+      setEditing({ ...defaults, code: '' });
     } else {
-      setEditing({ ...definition.defaults, code: makeId(idSetting.prefix, idSetting) });
+      setEditing({ ...defaults, code: makeId(idSetting.prefix, idSetting) });
     }
   };
   const openNewRecord = () => {
@@ -158,7 +201,35 @@ export default function SystemLibrary({ moduleKey }) {
     const wasExisting = Boolean(editing?.id);
     let record = normalizedRecord({ ...editing, ...form, partyType });
     if (!record.code) record.code = makeId(idSetting.prefix, idSetting);
+    if (moduleKey === 'employee') {
+      record.username = String(record.username || '').trim();
+      const users = getData().users || [];
+      const linkedUser = users.find(user => String(user.username || '').toLowerCase() === record.username.toLowerCase());
+      if (record.username && !linkedUser) {
+        setMessage('Select an existing user account or leave the account unassigned.');
+        return;
+      }
+      if (record.username && records.some(employee =>
+        employee.id !== record.id && String(employee.username || '').toLowerCase() === record.username.toLowerCase()
+      )) {
+        setMessage('This user account is already assigned to another employee.');
+        return;
+      }
+    }
     if (!record.name && !record.fullName && !record.organizationName) { setMessage('Name is required.'); return; }
+    if (moduleKey === 'item' || moduleKey === 'product') {
+      const existingRecord = wasExisting ? records.find(row => row.id === editing.id) : null;
+      const selectedUnit = uomRecords.find(unit => unit.name === record.uom);
+      const unchangedHistoricalUnit = existingRecord && existingRecord.uom === record.uom;
+      const invalidUnit = record.uom && (
+        (!selectedUnit && !unchangedHistoricalUnit)
+        || (selectedUnit && String(selectedUnit.status || 'Active').toLowerCase() === 'inactive' && !unchangedHistoricalUnit)
+      );
+      if (invalidUnit) {
+        setMessage('Select an active registered unit of measurement.');
+        return;
+      }
+    }
     const duplicateName = record.name || record.fullName || record.organizationName;
     if (!property.allowDuplicateName && duplicateName) {
       const duplicate = records.find(row => {
@@ -174,6 +245,24 @@ export default function SystemLibrary({ moduleKey }) {
       const rows = list || [];
       return record.id && rows.some(row => row.id === record.id) ? rows.map(row => row.id === record.id ? record : row) : [record, ...rows];
     });
+    if (moduleKey === 'employee' && record.username) {
+      const currentData = getData();
+      const username = record.username.toLowerCase();
+      currentData.users = (currentData.users || []).map(user => String(user.username || '').toLowerCase() === username
+        ? { ...user, employeeName: record.fullName, role: record.role || user.role, department: record.department || '' }
+        : user
+      );
+      saveData(currentData);
+      const session = getSession();
+      if (session?.username?.toLowerCase() === username) {
+        sessionStorage.setItem('nexora_session', JSON.stringify({
+          ...session,
+          employeeName: record.fullName,
+          role: record.role || session.role,
+          department: record.department || ''
+        }));
+      }
+    }
     logActivity(`${wasExisting ? 'Updated' : 'Created'} ${definition.title} record`, definition.title, wasExisting ? 'Update' : 'Create', record.code);
     setMessage(`${definition.title} saved successfully.`);
     setSelectedRecord(record);
@@ -217,16 +306,369 @@ export default function SystemLibrary({ moduleKey }) {
     link.click();
   };
 
-  const saveBalance = (event) => {
+  const storeOptions = (data.stores || [])
+    .filter(store => String(store.status || 'Active').toLowerCase() !== 'inactive')
+    .map(store => ({ id: store.id || store.code || store.name, name: store.name || store.code || store.id }))
+    .filter(store => store.id && store.name);
+  const periodOptions = (data.miscLibraries?.accountingPeriods || [])
+    .filter(period => String(period.status || 'Open').toLowerCase() !== 'inactive')
+    .map(period => ({ id: period.id || period.code || period.name, name: period.name || period.code || period.id }))
+    .filter(period => period.id && period.name);
+  const balanceItemFor = row => records.find(item =>
+    (row.itemId && item.id === row.itemId)
+    || (!row.itemId && [item.id, item.code, item.name].some(value =>
+      value != null && String(value).trim().toLowerCase() === String(row.item || '').trim().toLowerCase()
+    ))
+  );
+  const itemBalances = (data.openingBalances || []).filter(row =>
+    row.itemType ? row.itemType === moduleKey : Boolean(balanceItemFor(row))
+  );
+  const balancePeriodFor = row => findRecordByIdentity(
+    data.miscLibraries?.accountingPeriods || [],
+    row.periodId || row.period
+  );
+  const balanceStoreFor = row => findStoreByIdentity(data.stores || [], row.storeId || row.store);
+  const visibleBalanceRows = itemBalances.filter(row => {
+    const period = balancePeriodFor(row);
+    const store = balanceStoreFor(row);
+    const item = balanceItemFor(row);
+    const searchText = [
+      item?.name, item?.code, row.item, row.period, period?.name,
+      row.store, store?.name, row.remark, row.description
+    ].filter(Boolean).join(' ').toLowerCase();
+    return (!balancePeriodFilter || (period?.id || row.periodId || row.period) === balancePeriodFilter)
+      && (!balanceStoreFilter || (store?.id || row.storeId || row.store) === balanceStoreFilter)
+      && (!balanceSearch || searchText.includes(balanceSearch.toLowerCase()));
+  });
+  const selectedBalance = itemBalances.find(row => row.id === selectedBalanceId);
+  const applyInventoryDelta = (stockBalances, item, store, quantityDelta, valueDelta, stores = data.stores || []) => {
+    const itemValues = [item.id, item.code, item.name].filter(Boolean).map(value => String(value).trim().toLowerCase());
+    const index = stockBalances.findIndex(balance => {
+      if (balance.itemType && balance.itemType !== moduleKey) return false;
+      const sameItem = balance.itemId
+        ? balance.itemId === item.id
+        : itemValues.includes(String(balance.item || '').trim().toLowerCase());
+      const balanceStore = findStoreByIdentity(stores, balance.storeId || balance.store);
+      const sameStore = balanceStore
+        ? storeMatches(store.id || store.code || store.name, balanceStore)
+        : [store.id, store.code, store.name].filter(Boolean).some(value =>
+          String(value).trim().toLowerCase() === String(balance.store || '').trim().toLowerCase()
+        );
+      return sameItem && sameStore;
+    });
+    if (index < 0) {
+      if (quantityDelta < 0) return false;
+      if (quantityDelta > 0) stockBalances.push({
+        id: generateReferenceNumber('BAL'),
+        item: item.name || item.code,
+        itemId: item.id,
+        itemType: moduleKey,
+        store: store.name || store.code || store.id,
+        storeId: store.id || store.code || store.name,
+        quantity: quantityDelta,
+        unitCost: valueDelta / quantityDelta,
+        totalCost: valueDelta
+      });
+      return true;
+    }
+    const balance = stockBalances[index];
+    const currentQuantity = Number(balance.quantity || 0);
+    const nextQuantity = currentQuantity + quantityDelta;
+    if (nextQuantity < -0.0000001) return false;
+    const currentValue = Number.isFinite(Number(balance.totalCost))
+      ? Number(balance.totalCost)
+      : currentQuantity * Number(balance.unitCost || item.cost || 0);
+    const nextValue = Math.max(0, currentValue + valueDelta);
+    stockBalances[index] = {
+      ...balance,
+      item: item.name || item.code,
+      itemId: item.id,
+      itemType: moduleKey,
+      store: store.name || store.code || store.id,
+      storeId: store.id || store.code || store.name,
+      quantity: Math.abs(nextQuantity) < 0.0000001 ? 0 : nextQuantity,
+      unitCost: nextQuantity > 0 ? nextValue / nextQuantity : 0,
+      totalCost: nextValue
+    };
+    return true;
+  };
+  const hasPostedInventoryMovements = (row, sourceData) => {
+    const item = (sourceData[moduleKey === 'item' ? 'items' : 'products'] || []).find(candidate =>
+      (row.itemId && candidate.id === row.itemId)
+      || (!row.itemId && [candidate.id, candidate.code, candidate.name].some(value =>
+        value != null && String(value).trim().toLowerCase() === String(row.item || '').trim().toLowerCase()
+      ))
+    );
+    const store = findStoreByIdentity(sourceData.stores || [], row.storeId || row.store);
+    if (!item || !store) return false;
+    const openingReferences = new Set((sourceData.openingBalances || []).flatMap(balance =>
+      [balance.reference, balance.id].filter(Boolean).map(String)
+    ));
+    return (sourceData.stockMovements || []).some(movement => {
+      if (movement.itemType && movement.itemType !== moduleKey) return false;
+      const movementItemMatches = movement.itemId
+        ? movement.itemId === item.id
+        : [item.id, item.code, item.name].some(value =>
+          value != null && String(value).trim().toLowerCase() === String(movement.item || '').trim().toLowerCase()
+        );
+      const movementStore = findStoreByIdentity(sourceData.stores || [], movement.storeId || movement.store);
+      const movementStoreMatches = movementStore
+        ? storeMatches(store.id || store.code || store.name, movementStore)
+        : [store.id, store.code, store.name].some(value =>
+          value != null && String(value).trim().toLowerCase() === String(movement.store || '').trim().toLowerCase()
+        );
+      const description = String(movement.description || '').toLowerCase();
+      const isOpeningMovement = openingReferences.has(String(movement.reference || ''))
+        || description.startsWith('beginning balance');
+      return movementItemMatches && movementStoreMatches && !isOpeningMovement;
+    });
+  };
+  const openNewBalance = () => {
+    if (!workflow.create) { setMessage('You do not have permission to create balances.'); return; }
+    setSelectedBalanceId('');
+    setBalanceForm({ itemId: '', periodId: '', storeId: '', beginningQuantity: '', unitCost: '', remark: '' });
+    setMessage('');
+  };
+  const openSelectedBalance = () => {
+    if (!selectedBalance) { setMessage('Select an opening balance to edit.'); return; }
+    if (!workflow.edit) { setMessage('You do not have permission to edit balances.'); return; }
+    const item = balanceItemFor(selectedBalance);
+    const period = balancePeriodFor(selectedBalance);
+    const store = balanceStoreFor(selectedBalance);
+    setBalanceForm({
+      ...selectedBalance,
+      itemId: selectedBalance.itemId || item?.id || '',
+      periodId: selectedBalance.periodId || period?.id || '',
+      storeId: selectedBalance.storeId || store?.id || '',
+      beginningQuantity: String(selectedBalance.beginningQuantity ?? selectedBalance.quantity ?? ''),
+      unitCost: String(selectedBalance.unitCost ?? ''),
+      remark: selectedBalance.remark || selectedBalance.description || ''
+    });
+    setMessage('');
+  };
+  const saveBalance = event => {
     event.preventDefault();
+    const isEditingBalance = Boolean(balanceForm?.id);
+    if (isEditingBalance ? !workflow.edit : !workflow.create) {
+      setMessage(`You do not have permission to ${isEditingBalance ? 'edit' : 'create'} balances.`);
+      return;
+    }
     const form = Object.fromEntries(new FormData(event.currentTarget).entries());
-    const quantity = Number(form.beginningQuantity || 0);
-    const unitCost = Number(form.unitCost || 0);
-    const row = { id: form.id || generateReferenceNumber('BAL'), ...form, beginningQuantity: quantity, unitCost, totalCost: quantity * unitCost };
-    const next = row.id && balanceRows.some(balance => balance.id === row.id) ? balanceRows.map(balance => balance.id === row.id ? row : balance) : [row, ...balanceRows];
-    setBalanceRows(next);
-    persistModule({ balances: next });
-    setMessage('Balance saved successfully.');
+    if (!form.itemId || !form.periodId || !form.storeId || form.beginningQuantity === '' || form.unitCost === '') {
+      setMessage('Select an item/product, period and store, and enter quantity and unit cost.');
+      return;
+    }
+    const latestData = getData();
+    const itemRecords = latestData[definition.section] || [];
+    const previousBalance = (latestData.openingBalances || []).find(row => row.id === balanceForm?.id);
+    const selectedItemRecord = findRecordByIdentity(itemRecords, form.itemId);
+    const selectedPeriodRecord = findRecordByIdentity(latestData.miscLibraries?.accountingPeriods || [], form.periodId);
+    const selectedStoreRecord = findStoreByIdentity(latestData.stores || [], form.storeId);
+    if (!selectedItemRecord || !selectedPeriodRecord || !selectedStoreRecord) {
+      setMessage('Select a registered item/product, accounting period and store.');
+      return;
+    }
+    if (String(selectedStoreRecord.status || 'Active').toLowerCase() === 'inactive') {
+      const oldStore = previousBalance && findStoreByIdentity(latestData.stores || [], previousBalance.storeId || previousBalance.store);
+      if (!oldStore || oldStore.id !== selectedStoreRecord.id) {
+        setMessage('Select an active store.');
+        return;
+      }
+    }
+    const quantity = Number(form.beginningQuantity);
+    const unitCost = Number(form.unitCost);
+    if (!Number.isFinite(quantity) || quantity < 0 || !Number.isFinite(unitCost) || unitCost < 0) {
+      setMessage('Beginning quantity and unit cost must be non-negative numbers.');
+      return;
+    }
+    if (previousBalance && hasPostedInventoryMovements(previousBalance, latestData)) {
+      setMessage('This opening balance has posted inventory movements and cannot be changed.');
+      return;
+    }
+
+    const periodName = selectedPeriodRecord.name || selectedPeriodRecord.code || selectedPeriodRecord.id;
+    const storeName = selectedStoreRecord.name || selectedStoreRecord.code || selectedStoreRecord.id;
+    const sameIdentity = (left, right, sourceRecords) => {
+      const leftRecord = findRecordByIdentity(sourceRecords, left);
+      const rightRecord = findRecordByIdentity(sourceRecords, right);
+      if (leftRecord && rightRecord) return leftRecord.id === rightRecord.id;
+      return String(left || '').trim().toLowerCase() === String(right || '').trim().toLowerCase();
+    };
+    const duplicate = (latestData.openingBalances || []).find(row => {
+      if (row.id === previousBalance?.id) return false;
+      const sameItem = row.itemType && row.itemType !== moduleKey
+        ? false
+        : row.itemId
+          ? row.itemId === selectedItemRecord.id
+          : [selectedItemRecord.id, selectedItemRecord.code, selectedItemRecord.name].some(value =>
+            value != null && String(value).trim().toLowerCase() === String(row.item || '').trim().toLowerCase()
+          );
+      const rowStore = findStoreByIdentity(latestData.stores || [], row.storeId || row.store);
+      const sameStore = rowStore
+        ? rowStore.id === selectedStoreRecord.id
+        : sameIdentity(row.store, storeName, latestData.stores || []);
+      const samePeriod = sameIdentity(
+        row.periodId || row.period,
+        selectedPeriodRecord.id,
+        latestData.miscLibraries?.accountingPeriods || []
+      );
+      return sameItem && sameStore && samePeriod;
+    });
+    if (duplicate) {
+      setMessage('An opening balance already exists for this item/product, period and store. Edit that record instead.');
+      return;
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const row = {
+      ...previousBalance,
+      id: previousBalance?.id || generateReferenceNumber('BAL'),
+      reference: previousBalance?.reference || generateReferenceNumber('BAL'),
+      item: selectedItemRecord.name || selectedItemRecord.code || selectedItemRecord.id,
+      itemId: selectedItemRecord.id,
+      itemType: moduleKey,
+      store: storeName,
+      storeId: selectedStoreRecord.id || selectedStoreRecord.code || selectedStoreRecord.name,
+      period: periodName,
+      periodId: selectedPeriodRecord.id || selectedPeriodRecord.code || selectedPeriodRecord.name,
+      date: previousBalance?.date || today,
+      balanceDate: previousBalance?.balanceDate || previousBalance?.date || today,
+      quantity,
+      beginningQuantity: quantity,
+      uom: selectedItemRecord.uom || selectedItemRecord.unit || '',
+      unitCost,
+      totalCost: quantity * unitCost,
+      totalBeginningValue: quantity * unitCost,
+      remark: String(form.remark || '').trim(),
+      description: String(form.remark || '').trim()
+    };
+
+    const stockBalances = (latestData.stockBalances || []).map(balance => ({ ...balance }));
+    const stockMovements = [...(latestData.stockMovements || [])];
+    if (previousBalance) {
+      const previousItem = (latestData[definition.section] || []).find(item => item.id === previousBalance.itemId)
+        || findRecordByIdentity(itemRecords, previousBalance.item);
+      const previousStore = findStoreByIdentity(latestData.stores || [], previousBalance.storeId || previousBalance.store);
+      if (!previousItem || !previousStore) {
+        setMessage('The existing balance item or store could not be found; inventory was not changed.');
+        return;
+      }
+      const previousQuantity = Number(previousBalance.beginningQuantity ?? previousBalance.quantity ?? 0);
+      const previousValue = previousQuantity * Number(previousBalance.unitCost || 0);
+      if (!applyInventoryDelta(stockBalances, previousItem, previousStore, -previousQuantity, -previousValue, latestData.stores || [])
+        || !applyInventoryDelta(stockBalances, selectedItemRecord, selectedStoreRecord, quantity, quantity * unitCost, latestData.stores || [])) {
+        setMessage('The balance cannot be changed because it would reduce available inventory below zero.');
+        return;
+      }
+      if (previousItem.id !== selectedItemRecord.id || previousStore.id !== selectedStoreRecord.id) {
+        const oldClosing = stockBalances.find(balance =>
+          balance.itemId === previousItem.id
+          && storeMatches(balance.store, previousStore)
+        );
+        stockMovements.unshift({
+          id: generateReferenceNumber('MOV'), date: today, reference: row.reference,
+          item: previousItem.name || previousItem.code, itemId: previousItem.id,
+          uom: previousItem.uom || previousItem.unit || '', store: previousStore.name,
+          description: 'Beginning balance adjustment', received: 0, issued: previousQuantity,
+          balance: Number(oldClosing?.quantity || 0)
+        });
+        const newClosing = stockBalances.find(balance =>
+          balance.itemId === selectedItemRecord.id
+          && storeMatches(balance.store, selectedStoreRecord)
+        );
+        stockMovements.unshift({
+          id: generateReferenceNumber('MOV'), date: today, reference: row.reference,
+          item: row.item, itemId: selectedItemRecord.id, uom: row.uom, store: storeName,
+          description: 'Beginning balance adjustment', received: quantity, issued: 0,
+          balance: Number(newClosing?.quantity || 0)
+        });
+      } else {
+        const delta = quantity - previousQuantity;
+        if (delta !== 0) {
+          const closing = stockBalances.find(balance =>
+            balance.itemId === selectedItemRecord.id
+            && storeMatches(balance.store, selectedStoreRecord)
+          );
+          stockMovements.unshift({
+            id: generateReferenceNumber('MOV'), date: today, reference: row.reference,
+            item: row.item, itemId: selectedItemRecord.id, uom: row.uom, store: storeName,
+            description: 'Beginning balance adjustment',
+            received: delta > 0 ? delta : 0, issued: delta < 0 ? -delta : 0,
+            balance: Number(closing?.quantity || 0)
+          });
+        }
+      }
+    } else {
+      if (!applyInventoryDelta(stockBalances, selectedItemRecord, selectedStoreRecord, quantity, quantity * unitCost, latestData.stores || [])) {
+        setMessage('The opening balance could not be applied to inventory.');
+        return;
+      }
+      const closing = stockBalances.find(balance =>
+        balance.itemId === selectedItemRecord.id
+        && storeMatches(balance.store, selectedStoreRecord)
+      );
+      stockMovements.unshift({
+        id: generateReferenceNumber('MOV'), date: today, reference: row.reference,
+        item: row.item, itemId: selectedItemRecord.id, uom: row.uom, store: storeName,
+        description: 'Beginning balance', received: quantity, issued: 0,
+        balance: Number(closing?.quantity || 0)
+      });
+    }
+
+    const nextData = { ...latestData };
+    nextData.openingBalances = previousBalance
+      ? (latestData.openingBalances || []).map(balance => balance.id === row.id ? row : balance)
+      : [row, ...(latestData.openingBalances || [])];
+    nextData.stockBalances = stockBalances;
+    nextData.stockMovements = stockMovements;
+    saveData(nextData);
+    logActivity(`${previousBalance ? 'Updated' : 'Created'} ${definition.title.toLowerCase()} opening balance`, definition.title, previousBalance ? 'Update' : 'Create', row.reference);
+    setBalanceForm(null);
+    setSelectedBalanceId(row.id);
+    setRefreshVersion(version => version + 1);
+    setMessage('Opening balance saved successfully.');
+  };
+  const removeBalance = () => {
+    if (!selectedBalance) { setMessage('Select an opening balance to delete.'); return; }
+    if (!workflow.delete) { setMessage('You do not have permission to delete balances.'); return; }
+    if (!window.confirm(`Delete the opening balance for ${selectedBalance.item} at ${selectedBalance.store}?`)) return;
+    const latestData = getData();
+    const row = (latestData.openingBalances || []).find(balance => balance.id === selectedBalance.id);
+    if (!row) { setMessage('This opening balance no longer exists. Refresh and try again.'); return; }
+    if (hasPostedInventoryMovements(row, latestData)) {
+      setMessage('This opening balance has posted inventory movements and cannot be deleted.');
+      return;
+    }
+    const item = (latestData[definition.section] || []).find(candidate => candidate.id === row.itemId)
+      || findRecordByIdentity(latestData[definition.section] || [], row.item);
+    const store = findStoreByIdentity(latestData.stores || [], row.storeId || row.store);
+    if (!item || !store) { setMessage('The opening balance item or store could not be found.'); return; }
+    const quantity = Number(row.beginningQuantity ?? row.quantity ?? 0);
+    const value = quantity * Number(row.unitCost || 0);
+    const stockBalances = (latestData.stockBalances || []).map(balance => ({ ...balance }));
+    if (!applyInventoryDelta(stockBalances, item, store, -quantity, -value, latestData.stores || [])) {
+      setMessage('This balance cannot be deleted because available inventory would become negative.');
+      return;
+    }
+    const closing = stockBalances.find(balance =>
+      balance.itemId === item.id && storeMatches(balance.store, store)
+    );
+    const today = new Date().toISOString().slice(0, 10);
+    const nextData = { ...latestData };
+    nextData.openingBalances = (latestData.openingBalances || []).filter(balance => balance.id !== row.id);
+    nextData.stockBalances = stockBalances;
+    nextData.stockMovements = [{
+      id: generateReferenceNumber('MOV'), date: today, reference: row.reference || row.id,
+      item: item.name || item.code, itemId: item.id, uom: item.uom || item.unit || '',
+      store: store.name || store.code || store.id, description: 'Beginning balance removed',
+      received: 0, issued: quantity, balance: Number(closing?.quantity || 0)
+    }, ...(latestData.stockMovements || [])];
+    saveData(nextData);
+    logActivity(`Deleted ${definition.title.toLowerCase()} opening balance`, definition.title, 'Delete', row.reference || row.id);
+    setBalanceForm(null);
+    setSelectedBalanceId('');
+    setRefreshVersion(version => version + 1);
+    setMessage('Opening balance deleted successfully.');
   };
 
   const columns = documentColumns[moduleKey];
@@ -253,7 +695,11 @@ export default function SystemLibrary({ moduleKey }) {
   const safePage = Math.min(page, pageCount);
   const visibleRows = documentRows.slice((safePage - 1) * pageSize, safePage * pageSize);
 
-  const exportDocument = (format) => {
+  const exportDocument = async (format) => {
+    if (format === 'print' ? !workflow.print : !workflow.export) {
+      setMessage(format === 'print' ? 'You do not have permission to print.' : 'You do not have permission to export.');
+      return;
+    }
     if (!workflow.export) { setMessage('You do not have permission to export.'); return; }
     if (format === 'print') { if (workflow.print) window.print(); else setMessage('You do not have permission to print.'); return; }
     const header = columns.map(column => column.label);
@@ -263,11 +709,31 @@ export default function SystemLibrary({ moduleKey }) {
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
       const link = document.createElement('a'); link.href = url; link.download = `${moduleKey}-document.csv`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
     } else if (format === 'xlsx') {
+      let XLSX;
+      try {
+        XLSX = await import('xlsx');
+      } catch (error) {
+        console.error('Excel export module failed to load.', error);
+        setMessage('Excel export could not be loaded. Please try again.');
+        return;
+      }
       const worksheet = XLSX.utils.aoa_to_sheet([header, ...body]);
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, definition.title);
       XLSX.writeFile(workbook, `${moduleKey}-document.xlsx`);
     } else if (format === 'pdf') {
+      let jsPDF;
+      let autoTable;
+      try {
+        [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+          import('jspdf'),
+          import('jspdf-autotable')
+        ]);
+      } catch (error) {
+        console.error('PDF export modules failed to load.', error);
+        setMessage('PDF export could not be loaded. Please try again.');
+        return;
+      }
       const pdf = new jsPDF();
       pdf.text(`${definition.title} Document`, 14, 16);
       autoTable(pdf, { head: [header], body, startY: 22, styles: { fontSize: 8 }, headStyles: { fillColor: [23, 40, 59] } });
@@ -299,7 +765,7 @@ export default function SystemLibrary({ moduleKey }) {
   const renderEntryForm = () => {
     const secondaryTabs = moduleKey === 'employee' ? ['General', 'Address', 'Bank', 'Attached Documents', 'Career']
       : (moduleKey === 'customer' || moduleKey === 'supplier') ? ['General', 'Address', 'Bank', 'Attached Documents']
-      : moduleKey === 'service' ? ['General']
+      : moduleKey === 'service' || ((moduleKey === 'item' || moduleKey === 'product') && !editing?.id) ? ['General']
       : ['General', 'Balance', 'Attachment'];
     return <section className="library-section">
       {(moduleKey === 'customer' || moduleKey === 'supplier') && <div className="party-selector">
@@ -312,7 +778,7 @@ export default function SystemLibrary({ moduleKey }) {
           {moduleKey === 'item' || moduleKey === 'product' || moduleKey === 'service' ? <>
             {(moduleKey === 'item' || moduleKey === 'product') && renderBarcodeField()}
             {renderField('name', 'Name')}
-            {renderField('uom', 'UOM', 'select', ['Piece', 'Box', 'Kg', 'Litre', 'Meter', 'Hour', 'Service'])}
+            {renderField('uom', 'UOM', 'select', [...new Set([...activeUomNames, ...(editing?.uom && !activeUomNames.includes(editing.uom) ? [editing.uom] : [])])])}
             {renderField('category', 'Category', 'select', categories.filter(category => category.state !== 'Inactive').map(category => category.name))}
             {renderField('tax', 'Tax', 'select', ['VAT 15%', 'Zero Rated', 'Exempt', 'No Tax'])}
             {renderField('cost', 'Cost', 'number')}
@@ -325,6 +791,15 @@ export default function SystemLibrary({ moduleKey }) {
             {renderField('firstName', 'First Name')}
             {renderField('middleName', 'Middle Name')}
             {renderField('lastName', 'Last Name')}
+            {renderField('department', 'Department', 'select', [...new Set([...getActiveDepartments(data), ...(editing?.department ? [editing.department] : [])])])}
+            {renderField('position', 'Position')}
+            <label key="username">User Account
+              <select name="username" defaultValue={editing?.username || ''}>
+                <option value="">No linked account</option>
+                {(data.users || []).map(user => <option key={user.username} value={user.username}>{user.username}</option>)}
+              </select>
+            </label>
+            {renderField('role', 'User Role', 'select', ['System Administrator', 'Manager', 'Sales Staff', 'Store Staff', 'Employee'])}
             {renderField('dateOfBirth', 'Date of Birth', 'date')}
             {renderField('nationality', 'Nationality', 'select', ['Ethiopian', 'Kenyan', 'Djiboutian', 'Sudanese', 'International'])}
             {renderField('maritalStatus', 'Marital Status', 'select', ['Single', 'Married', 'Divorced', 'Widowed'])}
@@ -358,7 +833,7 @@ export default function SystemLibrary({ moduleKey }) {
         {message && <div className={message.includes('saved') || message.includes('deleted') ? 'success-banner' : 'error-banner'}>{message}</div>}
         <div className="form-actions">
           <button type="button" onClick={() => { setEditing(null); setMainTab('Window'); setMessage(''); }}>Cancel</button>
-          <button type="submit" className="primary">{editing?.id ? 'Save Changes' : 'Save'}</button>
+          <button type="submit" className="primary" disabled={editing?.id ? !workflow.edit : !workflow.create}>{editing?.id ? 'Save Changes' : 'Save'}</button>
         </div>
       </form>}
       {subTab === 'Address' && <form className="library-form" onSubmit={saveRecord}><div className="form-grid">
@@ -373,7 +848,7 @@ export default function SystemLibrary({ moduleKey }) {
         {renderField('woreda', 'Woreda')}
         {renderField('houseNumber', 'House Number')}
         {renderField('address', 'Additional Address', 'textarea')}
-      </div><div className="form-actions"><button type="button" onClick={() => setEditing(null)}>Cancel</button><button type="submit" className="primary">Save Address</button></div></form>}
+      </div><div className="form-actions"><button type="button" onClick={() => setEditing(null)}>Cancel</button><button type="submit" className="primary" disabled={!workflow.edit}>Save Address</button></div></form>}
       {subTab === 'Bank' && <form className="library-form" onSubmit={saveRecord}><div className="form-grid">
         {renderField('bankName', 'Bank Name', 'select', ['Commercial Bank of Ethiopia', 'Awash Bank', 'Dashen Bank', 'Bank of Abyssinia', 'Wegagen Bank', 'United Bank', 'Nib International Bank', 'Cooperative Bank of Oromia', 'Oromia Bank', 'Zemen Bank', 'Bunna Bank', 'Berhan Bank', 'Hibret Bank', 'Enat Bank', 'Amhara Bank', 'Siinqee Bank', 'Goh Betoch Bank', 'Other'])}
         {renderField('accountHolder', 'Account Holder Name')}
@@ -383,16 +858,91 @@ export default function SystemLibrary({ moduleKey }) {
         {renderField('accountType', 'Account Type', 'select', ['Savings', 'Current', 'Foreign Currency', 'Other'])}
         {renderField('currency', 'Currency', 'select', ['ETB', 'USD', 'EUR', 'GBP'])}
         {renderField('bankRemark', 'Remark', 'textarea')}
-      </div><div className="form-actions"><button type="button" onClick={() => setEditing(null)}>Cancel</button><button type="submit" className="primary">Save Bank Details</button></div></form>}
-      {subTab === 'Balance' && <><div className="library-toolbar"><button className="primary" onClick={() => setSubTab('Balance')}>+ New Balance</button></div><form className="library-form" onSubmit={saveBalance}><div className="form-grid">
-        {renderField('item', 'Item / Product', 'select', [...(data.items || []), ...(data.products || [])].map(row => row.name || row.code))}
-        {renderField('period', 'Period')}
-        {renderField('store', 'Store / Warehouse', 'select', (data.stores || []).map(store => store.name))}
-        {renderField('beginningQuantity', 'Beginning Quantity', 'number')}
-        {renderField('unitCost', 'Unit Cost', 'number')}
-        {renderField('remark', 'Remark', 'textarea')}
-      </div><div className="form-actions"><button type="submit" className="primary">Save Balance</button></div></form><div className="table-wrap"><table><thead><tr><th>Item</th><th>Period</th><th>Store</th><th>Beginning Quantity</th><th>Unit Cost</th><th>Total Cost</th><th>Actions</th></tr></thead><tbody>{balanceRows.map(row => <tr key={row.id}><td>{row.item}</td><td>{row.period}</td><td>{row.store}</td><td>{row.beginningQuantity}</td><td>{row.unitCost}</td><td>{row.totalCost}</td><td><button className="danger" onClick={() => { const next = balanceRows.filter(balance => balance.id !== row.id); setBalanceRows(next); persistModule({ balances: next }); }}>Delete</button></td></tr>)}</tbody></table></div></>}
-      {(subTab === 'Attachment' || subTab === 'Attached Documents') && <><div className="library-toolbar"><input ref={fileInput} type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.doc,.docx" onChange={handleAttachment} /><button className="primary" onClick={() => fileInput.current?.click()}>+ Add Attachments</button></div><div className="table-wrap"><table><thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Upload Date</th><th>Actions</th></tr></thead><tbody>{attachments.map(file => <tr key={file.id}><td>{file.name}</td><td>{file.type}</td><td>{Math.max(1, Math.round(file.size / 1024))} KB</td><td>{file.uploadDate}</td><td><button onClick={() => downloadAttachment(file)}>Download / Preview</button><button className="danger" onClick={() => { const next = attachments.filter(row => row.id !== file.id); setAttachments(next); persistModule({ attachments: next }); }}>Delete</button></td></tr>)}</tbody></table>{!attachments.length && <div className="empty">No attachments uploaded</div>}</div></>}
+      </div><div className="form-actions"><button type="button" onClick={() => setEditing(null)}>Cancel</button><button type="submit" className="primary" disabled={!workflow.edit}>Save Bank Details</button></div></form>}
+      {subTab === 'Balance' && <div className="beginning-balance">
+        <div className="library-toolbar balance-toolbar balance-maintenance-toolbar">
+          <button type="button" className="primary" disabled={!workflow.create || !records.length || !periodOptions.length || !storeOptions.length} onClick={openNewBalance}>New</button>
+          <button type="button" disabled={!selectedBalance || !workflow.edit} onClick={openSelectedBalance}>Edit</button>
+          <button type="button" className="danger" disabled={!selectedBalance || !workflow.delete} onClick={removeBalance}>Delete</button>
+          <button type="button" onClick={() => {
+            setBalanceForm(null);
+            setSelectedBalanceId('');
+            setRefreshVersion(version => version + 1);
+            setMessage('Opening balances refreshed.');
+          }}>Refresh</button>
+        </div>
+        {!records.length && <div className="empty balance-notice">Register an {definition.title.toLowerCase()} before entering opening balances.</div>}
+        {!periodOptions.length && <div className="empty balance-notice">Add an accounting period in Miscellaneous before entering opening balances.</div>}
+        {!storeOptions.length && <div className="empty balance-notice">Add an active store in Miscellaneous before entering opening balances.</div>}
+        {balanceForm && <form className="library-form balance-entry-form" onSubmit={saveBalance}>
+          <div className="form-grid">
+            <label>{definition.title}
+              <select name="itemId" required value={balanceForm.itemId || ''} onChange={event => setBalanceForm({ ...balanceForm, itemId: event.target.value })}>
+                <option value="">Select {definition.title.toLowerCase()}...</option>
+                {records.map(item => <option key={item.id} value={item.id}>{item.code ? `${item.code} — ` : ''}{item.name || item.code}</option>)}
+              </select>
+            </label>
+            <label>Period
+              <select name="periodId" required value={balanceForm.periodId || ''} onChange={event => setBalanceForm({ ...balanceForm, periodId: event.target.value })}>
+                <option value="">Select a period...</option>
+                {periodOptions.map(period => <option key={period.id} value={period.id}>{period.name}</option>)}
+                {balanceForm.periodId && !periodOptions.some(period => period.id === balanceForm.periodId) && <option value={balanceForm.periodId}>{balanceForm.period || balanceForm.periodId}</option>}
+              </select>
+            </label>
+            <label>Store / Warehouse
+              <select name="storeId" required value={balanceForm.storeId || ''} onChange={event => setBalanceForm({ ...balanceForm, storeId: event.target.value })}>
+                <option value="">Select a store...</option>
+                {storeOptions.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}
+                {balanceForm.storeId && !storeOptions.some(store => store.id === balanceForm.storeId) && <option value={balanceForm.storeId}>{balanceForm.storeName || balanceForm.storeId}</option>}
+              </select>
+            </label>
+            <label>Beginning Quantity<input name="beginningQuantity" type="number" min="0" step="any" required value={balanceForm.beginningQuantity ?? ''} onChange={event => setBalanceForm({ ...balanceForm, beginningQuantity: event.target.value })} /></label>
+            <label>Unit Cost<input name="unitCost" type="number" min="0" step="any" required value={balanceForm.unitCost ?? ''} onChange={event => setBalanceForm({ ...balanceForm, unitCost: event.target.value })} /></label>
+            <label>Total Cost<input value={(Number(balanceForm.beginningQuantity || 0) * Number(balanceForm.unitCost || 0)).toFixed(2)} readOnly /></label>
+            <label>Remark<textarea name="remark" value={balanceForm.remark || ''} onChange={event => setBalanceForm({ ...balanceForm, remark: event.target.value })} /></label>
+          </div>
+          {message && <div className={message.includes('successfully') ? 'success-banner' : 'error-banner'} role="status">{message}</div>}
+          <div className="form-actions">
+            <button type="button" onClick={() => { setBalanceForm(null); setMessage(''); }}>Cancel</button>
+            <button type="submit" className="primary" disabled={balanceForm.id ? !workflow.edit : !workflow.create}>{balanceForm.id ? 'Save Changes' : 'Save Opening Balance'}</button>
+          </div>
+        </form>}
+        {message && !balanceForm && <div className={message.includes('successfully') || message.includes('refreshed') ? 'success-banner' : 'error-banner'} role="status">{message}</div>}
+        <div className="balance-summary" aria-live="polite">
+          <div><span>Total Beginning Quantity</span><strong>{visibleBalanceRows.reduce((total, row) => total + Number(row.beginningQuantity ?? row.quantity ?? 0), 0).toLocaleString()}</strong></div>
+          <div><span>Total Beginning Value</span><strong>{visibleBalanceRows.reduce((total, row) => total + Number(row.totalBeginningValue ?? row.totalCost ?? (Number(row.beginningQuantity ?? row.quantity ?? 0) * Number(row.unitCost || 0))), 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></div>
+        </div>
+        <div className="filter-bar balance-filters">
+          <input aria-label="Search opening balances" placeholder="Search item, period, store or remark..." value={balanceSearch} onChange={event => { setBalanceSearch(event.target.value); setSelectedBalanceId(''); }} />
+          <select aria-label="Filter by store" value={balanceStoreFilter} onChange={event => { setBalanceStoreFilter(event.target.value); setSelectedBalanceId(''); }}>
+            <option value="">All stores</option>
+            {storeOptions.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}
+          </select>
+          <select aria-label="Filter by period" value={balancePeriodFilter} onChange={event => { setBalancePeriodFilter(event.target.value); setSelectedBalanceId(''); }}>
+            <option value="">All periods</option>
+            {periodOptions.map(period => <option key={period.id} value={period.id}>{period.name}</option>)}
+          </select>
+        </div>
+        <div className="table-wrap balance-table-wrap"><table><thead><tr><th>No.</th><th>{definition.title}</th><th>Period</th><th>Store</th><th>Beginning Quantity</th><th>Unit Cost</th><th>Total Cost</th><th>Remark</th></tr></thead><tbody>
+          {visibleBalanceRows.map((row, index) => {
+            const item = balanceItemFor(row);
+            const period = balancePeriodFor(row);
+            const store = balanceStoreFor(row);
+            const quantity = Number(row.beginningQuantity ?? row.quantity ?? 0);
+            return <tr key={row.id} className={selectedBalanceId === row.id ? 'is-selected' : ''} aria-selected={selectedBalanceId === row.id} tabIndex={0} onClick={() => setSelectedBalanceId(row.id)} onKeyDown={event => {
+              if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedBalanceId(row.id); }
+            }}>
+            <td>{index + 1}</td><td>{item ? `${item.code ? `${item.code} — ` : ''}${item.name || item.code}` : row.item}</td>
+            <td>{period?.name || row.period || '—'}</td><td>{store?.name || row.store || '—'}</td>
+            <td>{quantity.toLocaleString(undefined, { maximumFractionDigits: 4 })}</td>
+            <td>{Number(row.unitCost || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+            <td>{Number(row.totalCost ?? row.totalBeginningValue ?? quantity * Number(row.unitCost || 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+            <td>{row.remark || row.description || '—'}</td>
+          </tr>;
+          })}
+        </tbody></table>{!visibleBalanceRows.length && <div className="empty">No opening balances match the selected filters.</div>}</div>
+      </div>}
+      {(subTab === 'Attachment' || subTab === 'Attached Documents') && <><div className="library-toolbar"><input ref={fileInput} type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.doc,.docx" onChange={handleAttachment} /><button className="primary" disabled={!workflow.create} onClick={() => fileInput.current?.click()}>+ Add Attachments</button></div><div className="table-wrap"><table><thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Upload Date</th><th>Actions</th></tr></thead><tbody>{attachments.map(file => <tr key={file.id}><td>{file.name}</td><td>{file.type}</td><td>{Math.max(1, Math.round(file.size / 1024))} KB</td><td>{file.uploadDate}</td><td><button onClick={() => downloadAttachment(file)}>Download / Preview</button><button className="danger" disabled={!workflow.delete} onClick={() => { const next = attachments.filter(row => row.id !== file.id); setAttachments(next); persistModule({ attachments: next }); }}>Delete</button></td></tr>)}</tbody></table>{!attachments.length && <div className="empty">No attachments uploaded</div>}</div></>}
       {subTab === 'Career' && <CareerSection />}
     </section>;
   };
@@ -424,7 +974,7 @@ export default function SystemLibrary({ moduleKey }) {
   const renderDocument = () => <section className="library-section">
     <div className="document-toolbar">
       <div className="document-actions">
-        <button type="button" className="document-action document-new" onClick={openNewRecord}>
+        <button type="button" className="document-action document-new" disabled={!workflow.create} onClick={openNewRecord}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg><span>NEW</span>
         </button>
         <button type="button" className="document-action" onClick={showSelectedRecord}>
@@ -433,17 +983,17 @@ export default function SystemLibrary({ moduleKey }) {
         <button type="button" className="document-action" onClick={refreshDocument}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4.6 9a7.5 7.5 0 0 1 12.7-2L20 12M4 17v-5h5m10.4 3a7.5 7.5 0 0 1-12.7 2L4 12" /></svg><span>REFRESH</span>
         </button>
-        <details className="export-menu">
+        {(workflow.export || workflow.print) && <details className="export-menu">
           <summary className="document-action">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9Z" /><path d="M13 3v7h7M12 12v6m-3-3 3 3 3-3" /></svg><span>EXPORT</span><span className="export-caret">▾</span>
           </summary>
           <div className="export-options">
-            <button type="button" onClick={event => { exportDocument('csv'); event.currentTarget.closest('details')?.removeAttribute('open'); }}>CSV (.csv)</button>
+            {workflow.export && <><button type="button" onClick={event => { exportDocument('csv'); event.currentTarget.closest('details')?.removeAttribute('open'); }}>CSV (.csv)</button>
             <button type="button" onClick={event => { exportDocument('xlsx'); event.currentTarget.closest('details')?.removeAttribute('open'); }}>Excel (.xlsx)</button>
-            <button type="button" onClick={event => { exportDocument('pdf'); event.currentTarget.closest('details')?.removeAttribute('open'); }}>PDF (.pdf)</button>
-            <button type="button" onClick={event => { exportDocument('print'); event.currentTarget.closest('details')?.removeAttribute('open'); }}>Print</button>
+            <button type="button" onClick={event => { exportDocument('pdf'); event.currentTarget.closest('details')?.removeAttribute('open'); }}>PDF (.pdf)</button></>}
+            {workflow.print && <button type="button" onClick={event => { exportDocument('print'); event.currentTarget.closest('details')?.removeAttribute('open'); }}>Print</button>}
           </div>
-        </details>
+        </details>}
       </div>
       <div className="document-filters">
         <select aria-label="Search field" value={searchField} onChange={event => setSearchField(event.target.value)}>
@@ -495,7 +1045,7 @@ export default function SystemLibrary({ moduleKey }) {
     </div>}
   </section>;
 
-  const saveProperty = (event) => { event.preventDefault(); const form = Object.fromEntries(new FormData(event.currentTarget).entries()); persistModule({ property: { ...property, ...form, allowDuplicateName: form.allowDuplicateName === 'on' } }); setMessage('Property configuration saved.'); };
+  const saveProperty = (event) => { event.preventDefault(); if (!workflow.configure) return; const form = Object.fromEntries(new FormData(event.currentTarget).entries()); if (persistModule({ property: { ...property, ...form, allowDuplicateName: form.allowDuplicateName === 'on' } })) setMessage('Property configuration saved.'); };
   const renderProperty = () => <form className="library-form" onSubmit={saveProperty}><div className="form-grid">
     <label>Allow Duplicate Name<select name="allowDuplicateName" defaultValue={property.allowDuplicateName ? 'on' : 'off'}><option value="off">Disabled</option><option value="on">Enabled</option></select></label>
     {renderField('categoryDepth', 'Category Depth', 'number')}
@@ -505,31 +1055,31 @@ export default function SystemLibrary({ moduleKey }) {
     {renderField('defaultDocument', 'Default Document')}
     {renderField('defaultUOM', 'Default UOM', 'select', ['Piece', 'Box', 'Kg', 'Litre', 'Meter', 'Hour', 'Service'])}
     {renderField('requiredFields', 'Required Fields')}
-  </div><div className="form-actions"><button type="button" onClick={() => persistModule({ property: { allowDuplicateName: false, categoryDepth: 3, defaultState: 'Active', defaultTax: 'VAT 15%', maintainCase: 'Original', defaultDocument: 'Standard', defaultUOM: 'Piece', requiredFields: 'Name, Category, State' } })}>Reset to Default</button><button className="primary">Save</button></div></form>;
+  </div><div className="form-actions"><button type="button" disabled={!workflow.configure} onClick={() => persistModule({ property: { allowDuplicateName: false, categoryDepth: 3, defaultState: 'Active', defaultTax: 'VAT 15%', maintainCase: 'Original', defaultDocument: 'Standard', defaultUOM: 'Piece', requiredFields: 'Name, Category, State' } })}>Reset to Default</button><button className="primary" disabled={!workflow.configure}>Save</button></div></form>;
 
-  const renderId = () => <form className="library-form" onSubmit={event => { event.preventDefault(); const form = Object.fromEntries(new FormData(event.currentTarget).entries()); persistModule({ idSetting: { ...form, startingNumber: Number(form.startingNumber), digits: Number(form.digits) } }); setMessage('ID settings saved.'); }}><div className="form-grid">
+  const renderId = () => <form className="library-form" onSubmit={event => { event.preventDefault(); if (!workflow.configure) return; const form = Object.fromEntries(new FormData(event.currentTarget).entries()); if (persistModule({ idSetting: { ...form, startingNumber: Number(form.startingNumber), digits: Number(form.digits) } })) setMessage('ID settings saved.'); }}><div className="form-grid">
     {renderField('prefix', 'ID Prefix')}
     {renderField('startingNumber', 'Starting Number', 'number')}
     {renderField('digits', 'Number of Digits', 'number')}
     {renderField('separator', 'Separator')}
     {renderField('mode', 'Generation Mode', 'select', ['Automatic', 'Manual'])}
-  </div><div className="id-preview"><span>Preview</span><b>{makeId(idSetting.prefix, idSetting)}</b></div><div className="form-actions"><button type="button" onClick={() => persistModule({ idSetting: { prefix: definition.prefix, startingNumber: 1, digits: 5, separator: '-', mode: 'Automatic' } })}>Reset Sequence</button><button className="primary">Save Settings</button></div></form>;
+  </div><div className="id-preview"><span>Preview</span><b>{makeId(idSetting.prefix, idSetting)}</b></div><div className="form-actions"><button type="button" disabled={!workflow.configure} onClick={() => persistModule({ idSetting: { prefix: definition.prefix, startingNumber: 1, digits: 5, separator: '-', mode: 'Automatic' } })}>Reset Sequence</button><button className="primary" disabled={!workflow.configure}>Save Settings</button></div></form>;
 
-  const renderWorkflow = () => <form className="library-form" onSubmit={event => { event.preventDefault(); const form = Object.fromEntries(new FormData(event.currentTarget).entries()); const next = { user: form.user, role: form.role, view: !!form.view, create: !!form.create, edit: !!form.edit, delete: !!form.delete, approve: !!form.approve, export: !!form.export, print: !!form.print }; persistModule({ workflow: next }); setMessage('Workflow permissions saved.'); }}><div className="form-grid">
+  const renderWorkflow = () => <form className="library-form" onSubmit={event => { event.preventDefault(); if (!workflow.configure) return; const form = Object.fromEntries(new FormData(event.currentTarget).entries()); const next = { user: form.user, role: form.role, view: !!form.view, create: !!form.create, edit: !!form.edit, delete: !!form.delete, approve: !!form.approve, export: !!form.export, print: !!form.print }; if (persistModule({ workflow: next })) setMessage('Workflow permissions saved.'); }}><div className="form-grid">
     {renderField('user', 'User', 'select', ['SYSTEM ADMIN', ...(data.users || []).map(user => user.username)])}
     {renderField('role', 'Role', 'select', ['System Administrator', 'Manager', 'Sales Staff', 'Store Staff', 'Employee'])}
-  </div><div className="permission-grid">{['view', 'create', 'edit', 'delete', 'approve', 'export', 'print'].map(permission => <label key={permission}><input name={permission} type="checkbox" defaultChecked={workflow[permission]} />{permission[0].toUpperCase() + permission.slice(1)}</label>)}</div><div className="form-actions"><button type="button" onClick={() => persistModule({ workflow: { user: 'SYSTEM ADMIN', role: 'System Administrator', view: true, create: true, edit: true, delete: true, approve: true, export: true, print: true } })}>Reset Permissions</button><button className="primary">Save Changes</button></div></form>;
+  </div><div className="permission-grid">{['view', 'create', 'edit', 'delete', 'approve', 'export', 'print'].map(permission => <label key={permission}><input name={permission} type="checkbox" disabled={!workflow.configure} defaultChecked={workflow[permission]} />{permission[0].toUpperCase() + permission.slice(1)}</label>)}</div><div className="form-actions"><button type="button" disabled={!workflow.configure} onClick={() => persistModule({ workflow: { user: 'SYSTEM ADMIN', role: 'System Administrator', view: true, create: true, edit: true, delete: true, approve: true, export: true, print: true } })}>Reset Permissions</button><button className="primary" disabled={!workflow.configure}>Save Changes</button></div></form>;
 
   const renderCategory = () => <CategoryManager moduleKey={moduleKey} categories={categories} onChange={next => persistModule({ categories: next })} />;
 
   const renderFieldFormat = () => <form className="library-form" onSubmit={event => { event.preventDefault(); persistModule({ fieldFormats }); setMessage('Field layout saved. Document browser updated.'); }}><div className="table-wrap"><table><thead><tr><th>Column</th><th>Visible</th><th>Width</th><th>Alignment</th><th>Display Format</th><th>Search</th></tr></thead><tbody>{Object.keys(fieldFormats).map(key => <tr key={key}>
     <td>{key.replace(/([A-Z])/g, ' $1').replace(/^./, char => char.toUpperCase())}</td>
-    <td><input type="checkbox" checked={fieldFormats[key].visible} onChange={event => persistModule({ fieldFormats: { ...fieldFormats, [key]: { ...fieldFormats[key], visible: event.target.checked } } })} /></td>
-    <td><input type="number" value={fieldFormats[key].width} onChange={event => persistModule({ fieldFormats: { ...fieldFormats, [key]: { ...fieldFormats[key], width: Number(event.target.value) } } })} /></td>
-    <td><select value={fieldFormats[key].align} onChange={event => persistModule({ fieldFormats: { ...fieldFormats, [key]: { ...fieldFormats[key], align: event.target.value } } })}><option>left</option><option>center</option><option>right</option></select></td>
-    <td><select value={fieldFormats[key].format} onChange={event => persistModule({ fieldFormats: { ...fieldFormats, [key]: { ...fieldFormats[key], format: event.target.value } } })}><option>Text</option><option>Date</option><option>Number</option><option>Currency</option></select></td>
-    <td><input type="checkbox" checked={fieldFormats[key].search} onChange={event => persistModule({ fieldFormats: { ...fieldFormats, [key]: { ...fieldFormats[key], search: event.target.checked } } })} /></td>
-  </tr>)}</tbody></table></div><div className="form-actions"><button type="button" onClick={() => persistModule({ fieldFormats: { code: { visible: true, width: 110, align: 'left', search: true, format: 'Text' }, name: { visible: true, width: 180, align: 'left', search: true, format: 'Text' }, category: { visible: true, width: 130, align: 'left', search: true, format: 'Text' }, state: { visible: true, width: 90, align: 'center', search: true, format: 'Text' } } })}>Reset to Default</button><button className="primary">Save Layout</button></div></form>;
+    <td><input type="checkbox" disabled={!workflow.configure} checked={fieldFormats[key].visible} onChange={event => persistModule({ fieldFormats: { ...fieldFormats, [key]: { ...fieldFormats[key], visible: event.target.checked } } })} /></td>
+    <td><input type="number" disabled={!workflow.configure} value={fieldFormats[key].width} onChange={event => persistModule({ fieldFormats: { ...fieldFormats, [key]: { ...fieldFormats[key], width: Number(event.target.value) } } })} /></td>
+    <td><select disabled={!workflow.configure} value={fieldFormats[key].align} onChange={event => persistModule({ fieldFormats: { ...fieldFormats, [key]: { ...fieldFormats[key], align: event.target.value } } })}><option>left</option><option>center</option><option>right</option></select></td>
+    <td><select disabled={!workflow.configure} value={fieldFormats[key].format} onChange={event => persistModule({ fieldFormats: { ...fieldFormats, [key]: { ...fieldFormats[key], format: event.target.value } } })}><option>Text</option><option>Date</option><option>Number</option><option>Currency</option></select></td>
+    <td><input type="checkbox" disabled={!workflow.configure} checked={fieldFormats[key].search} onChange={event => persistModule({ fieldFormats: { ...fieldFormats, [key]: { ...fieldFormats[key], search: event.target.checked } } })} /></td>
+  </tr>)}</tbody></table></div><div className="form-actions"><button type="button" disabled={!workflow.configure} onClick={() => persistModule({ fieldFormats: { code: { visible: true, width: 110, align: 'left', search: true, format: 'Text' }, name: { visible: true, width: 180, align: 'left', search: true, format: 'Text' }, category: { visible: true, width: 130, align: 'left', search: true, format: 'Text' }, state: { visible: true, width: 90, align: 'center', search: true, format: 'Text' } } })}>Reset to Default</button><button className="primary" disabled={!workflow.configure}>Save Layout</button></div></form>;
 
   return <div className="system-library">
     <div className="page-heading">
@@ -539,7 +1089,7 @@ export default function SystemLibrary({ moduleKey }) {
     {message && mainTab !== 'Entry' && <div className={message.includes('permission') || message.includes('Select a') ? 'error-banner' : 'success-banner'} role="status">{message}</div>}
     {mainTab !== 'Entry' && <nav className="library-tabs" aria-label={`${definition.title} window sections`}>
       <button className={mainTab === 'Window' ? 'active' : ''} onClick={() => setMainTab('Window')}>{definition.title}</button>
-      {tabs.map(tab => <button key={tab} className={mainTab === tab ? 'active' : ''} onClick={() => setMainTab(tab)}>{tab}</button>)}
+      {visibleTabs.map(tab => <button key={tab} className={mainTab === tab ? 'active' : ''} onClick={() => setMainTab(tab)}>{tab}</button>)}
     </nav>}
     {mainTab === 'Entry' && renderEntryForm()}
     {mainTab === 'Window' && renderDocument()}

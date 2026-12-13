@@ -1,7 +1,17 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { generateReferenceNumber, getData, logActivity, saveData } from '../services/storage';
+import React, { useMemo, useState } from 'react';
+import { generateReferenceNumber, getData, getSession, hasPermission, logActivity, saveData } from '../services/storage';
 
 const activeStates = ['Active', 'Inactive'];
+
+function getNextStoreId(records) {
+  const maxNumber = (records || []).reduce((highest, record) => {
+    const value = String(record.code || record.id || '');
+    const match = value.match(/^(?:STO|STORE)-(\d+)$/i);
+    return match ? Math.max(highest, Number(match[1])) : highest;
+  }, 0);
+  return `STO-${String(maxNumber + 1).padStart(4, '0')}`;
+}
+
 const fieldsForReference = (noun = 'Name') => [
   { key: 'code', label: `${noun} Code`, required: true },
   { key: 'name', label: `${noun} Name`, required: true },
@@ -70,13 +80,27 @@ const libraryDefinitions = {
   'misc-inquiry-business-type': { title: 'Business Type', section: 'businessTypes', prefix: 'BUS-TYPE', fields: fieldsForReference('Business Type'), uniqueFields: ['code', 'name'] },
   'misc-inquiry-organization-identification-type': { title: 'Organization Identification Type', section: 'organizationIdentificationTypes', prefix: 'ORG-ID', fields: fieldsForReference('Identification Type'), uniqueFields: ['code', 'name'] },
   'misc-inquiry-organization-unit-type': { title: 'Organization Unit Type', section: 'organizationUnitTypes', prefix: 'ORG-UNIT', fields: fieldsForReference('Unit Type'), uniqueFields: ['code', 'name'] },
+  'misc-store': {
+    title: 'Store', section: 'stores', storage: 'root', prefix: 'STORE',
+    fields: [
+      { key: 'code', label: 'Store Code', required: true },
+      { key: 'name', label: 'Store Name', required: true },
+      { key: 'storeType', label: 'Store Type', required: true },
+      { key: 'location', label: 'Store Location' },
+      { key: 'manager', label: 'Store Manager / Responsible Employee', type: 'employee' },
+      { key: 'description', label: 'Description', type: 'textarea' },
+      { key: 'status', label: 'Status', type: 'select', options: activeStates, required: true }
+    ],
+    uniqueFields: ['code']
+  },
   'misc-unit-of-measurement': {
     title: 'Unit of Measurement', section: 'unitsOfMeasurement', prefix: 'UOM',
     fields: [
-      { key: 'code', label: 'Unit Code', required: true },
+      { key: 'code', label: 'UOM Code', required: true },
       { key: 'name', label: 'Unit Name', required: true },
-      { key: 'category', label: 'Category', type: 'select', options: ['Quantity and Packaging', 'Weight', 'Length and Area', 'Volume', 'Transportation and Containers', 'Time and Service', 'Accounting Methods', 'Adjustment Types'], required: true },
-      { key: 'symbol', label: 'Unit Symbol' },
+      { key: 'symbol', label: 'Unit Symbol', required: true },
+      { key: 'category', label: 'Unit Category', type: 'select', options: ['Count', 'Weight', 'Volume', 'Length', 'Packaging', 'Quantity and Packaging', 'Length and Area', 'Transportation and Containers', 'Time and Service', 'Accounting Methods', 'Adjustment Types'], required: true },
+      { key: 'description', label: 'Description', type: 'textarea' },
       { key: 'baseUnit', label: 'Base Unit (if convertible)' },
       { key: 'conversionFactor', label: 'Conversion Factor (if applicable)', type: 'number', min: 0.000001, step: 'any' },
       { key: 'status', label: 'Status', type: 'select', options: activeStates, required: true }
@@ -118,8 +142,46 @@ const libraryDefinitions = {
   }
 };
 
-function readRecords(section) {
-  return getData().miscLibraries?.[section] || [];
+function readRecords(definition) {
+  const data = getData();
+  const records = definition.storage === 'root'
+    ? data[definition.section] || []
+    : data.miscLibraries?.[definition.section] || [];
+  if (definition.storage !== 'root') return records;
+  return records.map(record => {
+    const legacyStoreId = definition.section === 'stores' && record.id === 'STORE-001';
+    const code = legacyStoreId ? 'STO-0001' : (record.code || record.id || '');
+    const id = legacyStoreId ? 'STO-0001' : (record.id || code);
+    return {
+      ...record,
+      id,
+      code,
+      storeType: record.storeType || 'General',
+      status: record.status || 'Active'
+    };
+  });
+}
+
+function isRecordReferenced(record, definition) {
+  const data = getData();
+  const referenceValues = new Set([record.id, record.code, record.name]
+    .filter(Boolean)
+    .map(value => String(value).trim().toLowerCase()));
+  const referenceKeys = definition.storage === 'root'
+    ? new Set(['store', 'sourceStore', 'destinationStore', 'issuingStore'])
+    : new Set(['uom', 'unit']);
+  const sections = definition.storage === 'root'
+    ? ['goodsReceipts', 'storeIssues', 'storeTransfers', 'storeReturns', 'stockAdjustments', 'openingBalances', 'stockBalances', 'stockMovements', 'salesVouchers', 'systemLibrary']
+    : ['items', 'products', 'services', 'sales', 'creditSales', 'salesVouchers', 'salesReturns', 'purchaseOrders', 'goodsReceipts', 'storeRequests', 'storeIssues', 'storeTransfers', 'storeReturns', 'stockAdjustments', 'consumptions', 'openingBalances', 'stockBalances', 'stockMovements', 'systemLibrary'];
+  const containsReference = value => {
+    if (Array.isArray(value)) return value.some(containsReference);
+    if (!value || typeof value !== 'object') return false;
+    return Object.entries(value).some(([key, child]) =>
+      (referenceKeys.has(key) && referenceValues.has(String(child || '').trim().toLowerCase()))
+      || containsReference(child)
+    );
+  };
+  return sections.some(section => containsReference(data[section]));
 }
 
 function displayValue(value) {
@@ -129,7 +191,12 @@ function displayValue(value) {
 
 export default function MiscLibrary({ moduleKey }) {
   const definition = libraryDefinitions[moduleKey];
-  const [records, setRecords] = useState(() => definition ? readRecords(definition.section) : []);
+  const username = getSession()?.username;
+  const canCreate = hasPermission(username, moduleKey, 'create');
+  const canEdit = hasPermission(username, moduleKey, 'edit');
+  const canDelete = hasPermission(username, moduleKey, 'delete');
+  const canApprove = hasPermission(username, moduleKey, 'approve');
+  const [records, setRecords] = useState(() => definition ? readRecords(definition) : []);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [page, setPage] = useState(1);
@@ -138,29 +205,25 @@ export default function MiscLibrary({ moduleKey }) {
   const [message, setMessage] = useState(null);
   const pageSize = 10;
 
-  useEffect(() => {
-    if (!definition) return;
-    setRecords(readRecords(definition.section));
-    setSearch('');
-    setStatusFilter('');
-    setPage(1);
-    setEditing(null);
-    setViewing(null);
-    setMessage(null);
-  }, [moduleKey]);
-
-  const filteredRecords = useMemo(() => records.filter(record => {
-    const matchesSearch = !search || JSON.stringify(record).toLowerCase().includes(search.toLowerCase());
-    const matchesStatus = !statusFilter || String(record.status || '').toLowerCase() === statusFilter.toLowerCase();
-    return matchesSearch && matchesStatus;
-  }), [records, search, statusFilter]);
+  const searchableRecords = useMemo(() => records.map(record => ({
+    record,
+    searchText: JSON.stringify(record).toLowerCase()
+  })), [records]);
+  const searchText = search.toLowerCase();
+  const filteredRecords = searchableRecords
+    .filter(({ record, searchText: recordSearchText }) => {
+      const matchesSearch = !searchText || recordSearchText.includes(searchText);
+      const matchesStatus = !statusFilter || String(record.status || '').toLowerCase() === statusFilter.toLowerCase();
+      return matchesSearch && matchesStatus;
+    })
+    .map(({ record }) => record);
   const pageCount = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
   const safePage = Math.min(page, pageCount);
   const visibleRecords = filteredRecords.slice((safePage - 1) * pageSize, safePage * pageSize);
   const breadcrumb = ['misc-activity', 'misc-payment-methods'].includes(moduleKey)
     ? 'Business Libraries / Miscellaneous / Inquiry / Voucher'
     : moduleKey.startsWith('misc-inquiry-')
-      || ['misc-unit-of-measurement', 'misc-voucher'].includes(moduleKey)
+      || ['misc-voucher'].includes(moduleKey)
       ? 'Business Libraries / Miscellaneous / Inquiry'
       : 'Business Libraries / Miscellaneous';
 
@@ -168,13 +231,20 @@ export default function MiscLibrary({ moduleKey }) {
 
   const persistRecords = nextRecords => {
     const data = getData();
-    data.miscLibraries = { ...(data.miscLibraries || {}), [definition.section]: nextRecords };
+    if (definition.storage === 'root') {
+      data[definition.section] = nextRecords;
+    } else {
+      data.miscLibraries = { ...(data.miscLibraries || {}), [definition.section]: nextRecords };
+    }
     saveData(data);
     setRecords(nextRecords);
   };
 
   const openNew = () => {
+    if (!canCreate) { setMessage({ type: 'error', text: 'You do not have Create permission.' }); return; }
     const defaults = { status: definition.statuses?.[0] || 'Active' };
+    if (moduleKey === 'misc-store') defaults.code = getNextStoreId(records);
+    if (moduleKey === 'misc-unit-of-measurement') defaults.code = generateReferenceNumber(definition.prefix);
     if (definition.fields.some(field => field.key === 'decimalPlaces')) defaults.decimalPlaces = 2;
     setEditing(defaults);
     setMessage(null);
@@ -182,11 +252,16 @@ export default function MiscLibrary({ moduleKey }) {
 
   const saveRecord = event => {
     event.preventDefault();
+    const requiredAction = editing.id ? 'edit' : 'create';
+    if (!hasPermission(username, moduleKey, requiredAction)) {
+      setMessage({ type: 'error', text: `You do not have ${requiredAction.toUpperCase()} permission.` });
+      return;
+    }
     const form = Object.fromEntries(new FormData(event.currentTarget).entries());
     const record = {
       ...editing,
       ...form,
-      id: editing.id || generateReferenceNumber(definition.prefix),
+      id: editing.id || (moduleKey === 'misc-store' ? form.code : generateReferenceNumber(definition.prefix)),
       status: form.status || 'Active',
       isBaseCurrency: moduleKey === 'misc-currency' ? form.isBaseCurrency === 'on' : editing.isBaseCurrency
     };
@@ -235,6 +310,11 @@ export default function MiscLibrary({ moduleKey }) {
   };
 
   const deleteRecord = record => {
+    if (!canDelete) { setMessage({ type: 'error', text: 'You do not have Delete permission.' }); return; }
+    if (['misc-store', 'misc-unit-of-measurement'].includes(moduleKey) && isRecordReferenced(record, definition)) {
+      setMessage({ type: 'error', text: `This ${definition.title.toLowerCase()} is referenced by existing records. Deactivate it instead.` });
+      return;
+    }
     if (!window.confirm(`Delete "${record.name || record.code}"? This cannot be undone.`)) return;
     persistRecords(records.filter(existing => existing.id !== record.id));
     logActivity(`Deleted ${definition.title} record`, definition.title, 'Delete', record.code);
@@ -242,6 +322,7 @@ export default function MiscLibrary({ moduleKey }) {
   };
 
   const changeStatus = record => {
+    if (!canEdit) { setMessage({ type: 'error', text: 'You do not have Edit permission.' }); return; }
     const nextStatus = record.status === 'Active' ? 'Inactive' : 'Active';
     persistRecords(records.map(existing => existing.id === record.id ? { ...existing, status: nextStatus } : existing));
     logActivity(`${nextStatus === 'Active' ? 'Activated' : 'Deactivated'} ${definition.title} record`, definition.title, 'Update', record.code);
@@ -249,6 +330,7 @@ export default function MiscLibrary({ moduleKey }) {
   };
 
   const closePeriod = record => {
+    if (!canApprove) { setMessage({ type: 'error', text: 'You do not have Approve permission.' }); return; }
     if (!window.confirm(`Close accounting period "${record.name}"?`)) return;
     persistRecords(records.map(existing => existing.id === record.id ? { ...existing, status: 'Closed' } : existing));
     logActivity('Closed Accounting Period', definition.title, 'Update', record.code);
@@ -258,7 +340,7 @@ export default function MiscLibrary({ moduleKey }) {
   return <div className="misc-library">
     <div className="page-heading">
       <div><p>{breadcrumb}</p><h1>{definition.title}</h1></div>
-      <button type="button" className="primary misc-add-button" onClick={openNew}>＋ Add {definition.title}</button>
+      <button type="button" className="primary misc-add-button" disabled={!canCreate} onClick={openNew}>＋ Add {definition.title}</button>
     </div>
     {message && <div className={`${message.type}-banner`} role="status">{message.text}</div>}
     <section className="panel misc-library-panel">
@@ -280,12 +362,12 @@ export default function MiscLibrary({ moduleKey }) {
             ))}
             <td className="misc-row-actions">
               <button type="button" onClick={() => setViewing(record)}>View</button>
-              <button type="button" onClick={() => { setEditing(record); setMessage(null); }}>Edit</button>
+              <button type="button" disabled={!canEdit} onClick={() => { setEditing(record); setMessage(null); }}>Edit</button>
               {record.status === 'Active' || record.status === 'Inactive'
-                ? <button type="button" onClick={() => changeStatus(record)}>{record.status === 'Active' ? 'Deactivate' : 'Activate'}</button>
+                ? <button type="button" disabled={!canEdit} onClick={() => changeStatus(record)}>{record.status === 'Active' ? 'Deactivate' : 'Activate'}</button>
                 : null}
-              {definition.allowClose && record.status === 'Open' && <button type="button" onClick={() => closePeriod(record)}>Close Period</button>}
-              <button type="button" className="danger" onClick={() => deleteRecord(record)}>Delete</button>
+              {definition.allowClose && record.status === 'Open' && <button type="button" disabled={!canApprove} onClick={() => closePeriod(record)}>Close Period</button>}
+              <button type="button" className="danger" disabled={!canDelete} onClick={() => deleteRecord(record)}>Delete</button>
             </td>
           </tr>)}</tbody>
         </table>
@@ -310,11 +392,13 @@ export default function MiscLibrary({ moduleKey }) {
                 ? <textarea name={field.key} defaultValue={editing[field.key] || ''} />
                 : field.type === 'select'
                   ? <select name={field.key} defaultValue={editing[field.key] || ''} required={field.required}><option value="">Select {field.label.toLowerCase()}</option>{field.options.map(option => <option key={option} value={option}>{option}</option>)}</select>
+                  : field.type === 'employee'
+                    ? <select name={field.key} defaultValue={editing[field.key] || ''}><option value="">Select employee</option>{(getData().employees || []).filter(employee => String(employee.state || employee.status || 'Active').toLowerCase() !== 'inactive').map(employee => employee.fullName || employee.name || employee.code).filter(Boolean).map(name => <option key={name} value={name}>{name}</option>)}{editing[field.key] && !(getData().employees || []).filter(employee => String(employee.state || employee.status || 'Active').toLowerCase() !== 'inactive').some(employee => (employee.fullName || employee.name || employee.code) === editing[field.key]) && <option value={editing[field.key]}>{editing[field.key]}</option>}</select>
                   : <input name={field.key} type={field.type || 'text'} defaultValue={editing[field.key] ?? ''} required={field.required} min={field.min} max={field.max} maxLength={field.maxLength} pattern={field.pattern} step={field.step} />}</>}
           </label>)}
         </div>
         {message?.type === 'error' && <div className="error-banner" role="alert">{message.text}</div>}
-        <div className="form-actions"><button type="button" onClick={() => setEditing(null)}>Cancel</button><button type="submit" className="primary">Save {definition.title}</button></div>
+        <div className="form-actions"><button type="button" onClick={() => setEditing(null)}>Cancel</button><button type="submit" className="primary" disabled={editing.id ? !canEdit : !canCreate}>Save {definition.title}</button></div>
       </form>
     </div>}
     {viewing && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setViewing(null); }}>

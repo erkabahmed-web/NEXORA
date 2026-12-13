@@ -1,21 +1,383 @@
 export const STORAGE_KEY = 'nexora_data';
+export const COMPANY_PREFERENCES_EVENT = 'nexora:company-preferences-updated';
+export const ACCESS_CONTROL_EVENT = 'nexora:access-control-updated';
+
+export const companyPreferenceModules = {
+  tradeElements: [
+    { id: 'item', name: 'Item', category: 'Trade Elements', description: 'Manage inventory items, stock thresholds, and item details.' },
+    { id: 'product', name: 'Product', category: 'Trade Elements', description: 'Manage products available for sale.' },
+    { id: 'service', name: 'Service', category: 'Trade Elements', description: 'Manage services offered to customers.' }
+  ],
+  businessEntities: [
+    { id: 'customer', name: 'Customer', category: 'Business Entities', description: 'Manage customer records and contact information.' },
+    { id: 'supplier', name: 'Supplier', category: 'Business Entities', description: 'Manage supplier records and contact information.' }
+  ],
+  salesOperations: [
+    { id: 'cash-sales', name: 'Cash Sales', category: 'Sales Operations', description: 'Record and manage cash sales.' },
+    { id: 'credit-sales', name: 'Credit Sales', category: 'Sales Operations', description: 'Record and manage credit sales.' },
+    { id: 'sales-adjustment', name: 'Sales Adjustment', category: 'Sales Operations', description: 'Manage adjustments to sales.' },
+    { id: 'sales-return', name: 'Sales Return', category: 'Sales Operations', description: 'Manage returned sales.' }
+  ],
+  inventoryOperations: [
+    { id: 'purchase-order', name: 'Purchase Order', category: 'Inventory Operations', description: 'Create and manage supplier purchase orders.' },
+    { id: 'goods-receiving', name: 'Goods Receiving', category: 'Inventory Operations', description: 'Record incoming goods and receipts.' },
+    { id: 'store-request', name: 'Store Request', category: 'Inventory Operations', description: 'Manage requests for items from a store.' },
+    { id: 'store-issue', name: 'Store Issue', category: 'Inventory Operations', description: 'Manage items issued from a store.' },
+    { id: 'store-transfer', name: 'Store Transfer', category: 'Inventory Operations', description: 'Transfer stock between stores.' },
+    { id: 'store-return', name: 'Store Return', category: 'Inventory Operations', description: 'Manage returns to a store.' },
+    { id: 'stock-adjustment', name: 'Stock Adjustment', category: 'Inventory Operations', description: 'Record stock count adjustments.' },
+    { id: 'item-consumption', name: 'Item Consumption', category: 'Inventory Operations', description: 'Record items consumed by departments.' }
+  ]
+};
+
+export const permissionActions = [
+  { id: 'view', label: 'View' },
+  { id: 'create', label: 'Create' },
+  { id: 'edit', label: 'Edit' },
+  { id: 'delete', label: 'Delete' },
+  { id: 'approve', label: 'Approve' },
+  { id: 'reject', label: 'Reject' },
+  { id: 'print', label: 'Print' },
+  { id: 'export', label: 'Export' },
+  { id: 'manage', label: 'Manage' },
+  { id: 'configure', label: 'Configure' }
+];
+
+export const accessControlCategories = [
+  { id: 'system-settings', title: 'System Settings', modules: [
+    ['dashboard', 'Dashboard'], ['calendar', 'Calendar'], ['security', 'Account Security'],
+    ['activity-log', 'Activity Log'], ['settings', 'System Settings'],
+    ['settings-general-settings', 'General Settings'], ['settings-security-user-management', 'Security & User Management'],
+    ['settings-roles-permissions', 'Roles & Permissions'], ['settings-department-management', 'Department Management'],
+    ['settings-system-licence-subscription', 'System Licence & Subscription'],
+    ['settings-company-preferences', 'Company Preferences'], ['settings-notification-settings', 'Notification Settings'],
+    ['settings-backup-restore', 'Backup & Restore'], ['settings-audit-logs', 'Audit Logs'],
+    ['settings-system-information', 'System Information'], ['messages', 'Messages'], ['notifications', 'Notifications'],
+    ['backup', 'Backup & Restore']
+  ]},
+  { id: 'business-libraries', title: 'Business Libraries', modules: [
+    ['employee', 'Employee Management'], ['misc-accounting-period', 'Accounting Period'], ['misc-cart', 'Cart'],
+    ['misc-countries-languages', 'Countries and Languages'], ['misc-currency', 'Currency'],
+    ['misc-voucher', 'Voucher'], ['misc-activity', 'Activity'], ['misc-payment-methods', 'Payment Methods'],
+    ['misc-inquiry-gender', 'Gender'], ['misc-inquiry-employee-identification', 'Employee Identification'],
+    ['misc-inquiry-personal-identification-type', 'Personal Identification Type'], ['misc-inquiry-religion', 'Religion'],
+    ['misc-inquiry-business-type', 'Business Type'], ['misc-inquiry-organization-identification-type', 'Organization Identification Type'],
+    ['misc-inquiry-organization-unit-type', 'Organization Unit Type'], ['misc-store', 'Store'],
+    ['misc-unit-of-measurement', 'Unit of Measurement'], ['opening-balance', 'Opening Balance']
+  ]},
+  { id: 'trade-elements', title: 'Trade Elements', modules: [
+    ['item', 'Item'], ['product', 'Product'], ['service', 'Service']
+  ]},
+  { id: 'business-entities', title: 'Business Entities', modules: [
+    ['customer', 'Customer'], ['supplier', 'Supplier']
+  ]},
+  { id: 'business-operations', title: 'Business Operations', modules: [
+    ['sales-vouchers', 'Prepare Vouchers']
+  ]},
+  { id: 'sales', title: 'Sales', modules: [
+    ['sales-vouchers', 'Sales Vouchers'], ['cash-sales', 'Cash Sales'], ['credit-sales', 'Credit Sales'],
+    ['sales-adjustment', 'Sales Adjustment'], ['sales-return', 'Sales Return']
+  ]},
+  { id: 'inventory-operations', title: 'Inventory Operations', modules: [
+    ['purchase-order', 'Purchase Order'], ['goods-receiving', 'Goods Receiving'],
+    ['store-request', 'Store Request'], ['store-issue', 'Store Issue'], ['store-transfer', 'Store Transfer'],
+    ['store-return', 'Store Return'], ['stock-adjustment', 'Stock Adjustment'], ['item-consumption', 'Item Consumption']
+  ]},
+  { id: 'reports', title: 'Reports', modules: [
+    ['report-sales-management', 'Sales Management Report'], ['report-stock-transactions', 'Stock Transactions Report'],
+    ['report-stocks', 'Stocks Report']
+  ]}
+];
+
+export const permissionModules = accessControlCategories.flatMap(category =>
+  category.modules.map(([id, name]) => ({ id, name, category: category.title }))
+).filter((module, index, list) => list.findIndex(entry => entry.id === module.id) === index);
+
+export const defaultRoleNames = [
+  'Super Administrator', 'System Administrator', 'General Manager', 'Finance Manager', 'Accountant',
+  'Sales Manager', 'Sales Officer', 'Inventory Manager', 'Inventory Officer', 'HR Manager', 'Auditor', 'Custom Role'
+];
+
+export function createPermissionMatrix(allowed = false) {
+  return Object.fromEntries(permissionModules.map(module => [
+    module.id,
+    Object.fromEntries(permissionActions.map(action => [action.id, allowed]))
+  ]));
+}
+
+function roleIdForName(name) {
+  return `role-${String(name || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+}
+
+function normalizePermissionMatrix(matrix, fallback = false) {
+  const saved = matrix && typeof matrix === 'object' ? matrix : {};
+  return Object.fromEntries(permissionModules.map(module => [
+    module.id,
+    Object.fromEntries(permissionActions.map(action => [
+      action.id,
+      typeof saved[module.id]?.[action.id] === 'boolean' ? saved[module.id][action.id] : fallback
+    ]))
+  ]));
+}
+
+function defaultRolePermissions(name) {
+  const matrix = createPermissionMatrix(false);
+  const modules = new Set(permissionModules.map(module => module.id));
+  const groups = {
+    'General Manager': ['dashboard', 'calendar', 'activity-log', 'item', 'product', 'service', 'employee', 'customer', 'supplier', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption', 'report-sales-management', 'report-stock-transactions', 'report-stocks'],
+    'Finance Manager': ['dashboard', 'calendar', 'activity-log', 'customer', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'report-sales-management'],
+    Accountant: ['dashboard', 'calendar', 'customer', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'report-sales-management'],
+    'Sales Manager': ['dashboard', 'calendar', 'item', 'product', 'service', 'customer', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'report-sales-management'],
+    'Sales Officer': ['dashboard', 'customer', 'item', 'product', 'service', 'sales-vouchers', 'cash-sales', 'credit-sales'],
+    'Inventory Manager': ['dashboard', 'calendar', 'item', 'product', 'supplier', 'misc-store', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption', 'report-stock-transactions', 'report-stocks'],
+    'Inventory Officer': ['dashboard', 'item', 'product', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'item-consumption'],
+    'HR Manager': ['dashboard', 'calendar', 'employee', 'settings-security-user-management', 'settings-department-management'],
+    Auditor: ['dashboard', 'activity-log', 'settings-audit-logs', 'report-sales-management', 'report-stock-transactions', 'report-stocks', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption']
+  };
+  if (name === 'Super Administrator' || name === 'System Administrator') return createPermissionMatrix(true);
+  const allowedModules = groups[name] || [];
+  const actionsByRole = {
+    'General Manager': ['view', 'create', 'edit', 'approve', 'reject', 'print', 'export'],
+    'Finance Manager': ['view', 'create', 'edit', 'approve', 'reject', 'print', 'export'],
+    Accountant: ['view', 'create', 'edit', 'print', 'export'],
+    'Sales Manager': ['view', 'create', 'edit', 'approve', 'reject', 'print', 'export'],
+    'Sales Officer': ['view', 'create', 'edit', 'print'],
+    'Inventory Manager': ['view', 'create', 'edit', 'delete', 'approve', 'reject', 'print', 'export', 'manage'],
+    'Inventory Officer': ['view', 'create', 'edit', 'print'],
+    'HR Manager': ['view', 'create', 'edit', 'manage'],
+    Auditor: ['view', 'print', 'export']
+  };
+  const allowedActions = actionsByRole[name] || [];
+  allowedModules.forEach(moduleId => {
+    if (!modules.has(moduleId)) return;
+    allowedActions.forEach(action => { matrix[moduleId][action] = true; });
+  });
+  return matrix;
+}
+
+export function createDefaultAccessControl() {
+  return {
+    roles: defaultRoleNames.map(name => ({
+      id: roleIdForName(name),
+      name,
+      description: name === 'Custom Role' ? 'Configure this role for your organization.' : `${name} access profile`,
+      isBuiltIn: true,
+      permissions: defaultRolePermissions(name)
+    })),
+    departments: [],
+    userOverrides: {}
+  };
+}
+
+export function normalizeAccessControl(value, data = getData()) {
+  const saved = value && typeof value === 'object' ? value : {};
+  const base = createDefaultAccessControl();
+  const savedRoles = Array.isArray(saved.roles) ? saved.roles : [];
+  const roleNames = [...defaultRoleNames];
+  savedRoles.forEach(role => {
+    if (role?.name && !roleNames.some(name => name.toLowerCase() === role.name.toLowerCase())) roleNames.push(role.name);
+  });
+  (data.users || []).forEach(user => {
+    const assigned = [...(Array.isArray(user.roleIds) ? user.roleIds : []), ...(Array.isArray(user.roles) ? user.roles : []), user.role].filter(Boolean);
+    assigned.forEach(role => {
+      const savedRole = savedRoles.find(entry => entry?.id === role || entry?.name?.toLowerCase() === String(role).toLowerCase());
+      const name = savedRole?.name || String(role);
+      if (!roleNames.some(existing => existing.toLowerCase() === name.toLowerCase())) roleNames.push(name);
+    });
+  });
+  const roles = roleNames.map(name => {
+    const defaultRole = base.roles.find(role => role.name.toLowerCase() === name.toLowerCase());
+    const existing = savedRoles.find(role => role.id === defaultRole?.id || role.name?.toLowerCase() === name.toLowerCase());
+    return {
+      id: existing?.id || defaultRole?.id || roleIdForName(name),
+      name: existing?.name || defaultRole?.name || name,
+      description: typeof existing?.description === 'string' ? existing.description : defaultRole?.description || `${name} access profile`,
+      isBuiltIn: defaultRole ? true : existing?.isBuiltIn === true,
+      permissions: normalizePermissionMatrix(existing?.permissions, falseRoleFallback(name, defaultRole))
+    };
+  });
+  const departmentNames = Array.isArray(data.settings?.departments) ? data.settings.departments : [];
+  const savedDepartments = Array.isArray(saved.departments) ? saved.departments : [];
+  const departments = departmentNames.map(name => {
+    const existing = savedDepartments.find(department => department.name?.toLowerCase() === String(name).toLowerCase());
+    return {
+      id: existing?.id || `department-${String(name).trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      name,
+      isActive: existing?.isActive !== false,
+      managerEmployeeId: existing?.managerEmployeeId || '',
+      employeeIds: Array.isArray(existing?.employeeIds) ? existing.employeeIds : [],
+      defaultRoleIds: Array.isArray(existing?.defaultRoleIds) ? existing.defaultRoleIds : [],
+      restrictToRecommended: existing?.restrictToRecommended === true,
+      recommendedPermissions: normalizePermissionMatrix(existing?.recommendedPermissions, false)
+    };
+  });
+  const userOverrides = saved.userOverrides && typeof saved.userOverrides === 'object' ? saved.userOverrides : {};
+  return { roles, departments, userOverrides };
+}
+
+function falseRoleFallback(name, defaultRole) {
+  return defaultRole ? defaultRolePermissions(defaultRole.name) : createPermissionMatrix(false);
+}
+
+export function getAccessControl(data = getData()) {
+  return normalizeAccessControl(data.accessControl, data);
+}
+
+export function getRoles(data = getData()) {
+  return getAccessControl(data).roles;
+}
+
+export function getUserRoleIds(user, accessControl = getAccessControl()) {
+  const roleValues = [
+    ...(Array.isArray(user?.roleIds) ? user.roleIds : []),
+    ...(Array.isArray(user?.roles) ? user.roles : []),
+    ...(user?.role ? [user.role] : [])
+  ];
+  const assignedRoles = [...new Set(roleValues.map(value => {
+    const role = accessControl.roles.find(entry => entry.id === value || entry.name.toLowerCase() === String(value).toLowerCase());
+    return role?.id;
+  }).filter(Boolean))];
+  if (assignedRoles.length || !user?.department) return assignedRoles;
+  return accessControl.departments.find(department => department.name === user.department)?.defaultRoleIds || [];
+}
+
+export function getEffectivePermissions(userOrUsername, data = getData()) {
+  const user = typeof userOrUsername === 'string'
+    ? (data.users || []).find(entry => entry.username?.toLowerCase() === userOrUsername.toLowerCase())
+    : userOrUsername;
+  const denied = createPermissionMatrix(false);
+  if (!user || user.isActive === false || String(user.status || user.state || 'Active').toLowerCase() === 'inactive') return denied;
+  const access = getAccessControl(data);
+  let roleIds = getUserRoleIds(user, access);
+  const department = access.departments.find(entry => entry.name === user.department);
+  if (!roleIds.length && department) roleIds = department.defaultRoleIds;
+  const effective = createPermissionMatrix(false);
+  roleIds.forEach(roleId => {
+    const role = access.roles.find(entry => entry.id === roleId);
+    if (!role) return;
+    permissionModules.forEach(module => permissionActions.forEach(action => {
+      if (role.permissions[module.id]?.[action.id]) effective[module.id][action.id] = true;
+    }));
+  });
+  if (department?.restrictToRecommended) {
+    permissionModules.forEach(module => permissionActions.forEach(action => {
+      effective[module.id][action.id] = effective[module.id][action.id] && department.recommendedPermissions[module.id]?.[action.id] === true;
+    }));
+  }
+  const userOverrideKey = String(user.username || userOrUsername).toLowerCase();
+  const overrides = access.userOverrides[userOverrideKey] || {};
+  permissionModules.forEach(module => permissionActions.forEach(action => {
+    const override = overrides[module.id]?.[action.id];
+    if (typeof override === 'boolean') effective[module.id][action.id] = override;
+  }));
+  return effective;
+}
+
+export function hasPermission(userOrUsername, moduleId, action = 'view', data = getData()) {
+  if (!permissionActions.some(permission => permission.id === action)) return false;
+  return getEffectivePermissions(userOrUsername, data)[moduleId]?.[action] === true;
+}
+
+export function saveAccessControl(value) {
+  const data = getData();
+  data.accessControl = normalizeAccessControl(value, data);
+  saveData(data);
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(ACCESS_CONTROL_EVENT));
+  return data.accessControl;
+}
+
+export const companyBusinessTypes = [
+  'Retail Business', 'Wholesale Business', 'Manufacturing Business', 'Service Business',
+  'Trading Business', 'Distribution Business', 'Mixed Business', 'Other / Custom Business'
+];
+
+export function createDefaultCompanyPreferences() {
+  return {
+    businessTypes: [],
+    customBusinessType: '',
+    calendarMode: 'both',
+    ...Object.fromEntries(Object.entries(companyPreferenceModules).map(([category, modules]) => [
+      category,
+      modules.map(module => ({ ...module, isActive: true }))
+    ]))
+  };
+}
+
+export function normalizeCompanyPreferences(preferences) {
+  const saved = preferences && typeof preferences === 'object' ? preferences : {};
+  const defaults = createDefaultCompanyPreferences();
+  const normalized = {
+    ...defaults,
+    ...saved,
+    businessTypes: Array.isArray(saved.businessTypes)
+      ? saved.businessTypes.filter(type => companyBusinessTypes.includes(type))
+      : defaults.businessTypes
+  };
+  Object.entries(companyPreferenceModules).forEach(([category, modules]) => {
+    const savedModules = Array.isArray(saved[category]) ? saved[category] : [];
+    normalized[category] = modules.map(module => {
+      const savedModule = savedModules.find(item => item?.id === module.id);
+      return {
+        ...module,
+        isActive: typeof savedModule?.isActive === 'boolean' ? savedModule.isActive : true
+      };
+    });
+  });
+  normalized.customBusinessType = typeof saved.customBusinessType === 'string' ? saved.customBusinessType : '';
+  normalized.calendarMode = ['both', 'gc', 'ec'].includes(saved.calendarMode) ? saved.calendarMode : 'both';
+  return normalized;
+}
+
+export function getCompanyPreferences(data = getData()) {
+  return normalizeCompanyPreferences(data.companyPreferences);
+}
+
+export function getCompanyPreferenceModule(preferences, moduleId) {
+  const normalized = normalizeCompanyPreferences(preferences);
+  return Object.values(normalized)
+    .filter(Array.isArray)
+    .flat()
+    .find(module => module.id === moduleId);
+}
+
+export function isCompanyModuleActive(preferences, moduleId) {
+  return getCompanyPreferenceModule(preferences, moduleId)?.isActive !== false;
+}
+
+export function saveCompanyPreferences(preferences) {
+  const data = getData();
+  const normalized = normalizeCompanyPreferences(preferences);
+  saveData({
+    ...data,
+    companyPreferences: normalized,
+    settings: { ...data.settings, calendarMode: normalized.calendarMode }
+  });
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(COMPANY_PREFERENCES_EVENT));
+  return normalized;
+}
 
 export const seedData = {
   company: { name: 'Erkab Store', branch: 'Main Branch' },
-  users: [{ username: 'SYSTEM ADMIN', password: '123456789', employeeName: 'System Administrator', role: 'System Administrator', photo: '' }],
+  users: [{ username: 'SYSTEM ADMIN', password: '123456789', employeeName: 'System Administrator', role: 'System Administrator', department: 'Administration', photo: '' }],
   employees: [{ id: 'EMP-001', code: 'EMP-00001', fullName: 'System Administrator', title: 'Mr.', firstName: 'System', lastName: 'Administrator', username: 'SYSTEM ADMIN', role: 'System Administrator', status: 'Active', state: 'Active', department: 'Administration', position: 'System Administrator', mobilePhone: '+251911000000' }],
   customers: [{ id: 'CUS-001', code: 'CUS-00001', partyType: 'Organizational', organizationName: 'Addis Retail PLC', name: 'Addis Retail PLC', category: 'Corporate Customer', mobilePhone: '+251911123456', email: 'info@addisretail.com', tinNumber: 'TIN-100001', state: 'Active' }],
   suppliers: [{ id: 'SUP-001', code: 'SUP-00001', partyType: 'Organizational', organizationName: 'Ethio Supply PLC', name: 'Ethio Supply PLC', category: 'Local Supplier', mobilePhone: '+251911654321', email: 'supply@ethio.example', tinNumber: 'TIN-200001', state: 'Active' }],
   items: [{ id: 'ITEM-001', code: 'ITEM-00001', name: 'Printer Paper A4', localCode: 'PPR-A4', internationalCode: 'A4-80G', category: 'Consumables', uom: 'Box', cost: 450, sellingPrice: 520, tax: 'VAT 15%', state: 'Active', minimumStock: 10, maximumStock: 100, reorderLevel: 20, registrationDate: '2026-01-10' }],
   products: [{ id: 'PROD-001', code: 'PROD-00001', name: 'Office Chair', localCode: 'CHR-01', internationalCode: 'CHR-ERG-01', category: 'Packaged', uom: 'Piece', cost: 8500, sellingPrice: 10500, tax: 'VAT 15%', state: 'Active' }],
   services: [{ id: 'SERV-001', code: 'SERV-00001', name: 'Annual Equipment Maintenance', category: 'Maintenance', uom: 'Service', cost: 3000, sellingPrice: 4500, tax: 'VAT 15%', state: 'Active' }],
-  sales: [], creditSales: [], salesAdjustments: [], salesReturns: [],
+  sales: [], creditSales: [], salesVouchers: [], salesAdjustments: [], salesReturns: [],
   purchaseOrders: [], goodsReceipts: [], storeRequests: [], storeIssues: [],
   storeTransfers: [], storeReturns: [], stockAdjustments: [], consumptions: [],
   stockBalances: [], stockMovements: [], openingBalances: [],
   tasks: [], messages: [], notifications: [], activities: [],
-  stores: [{ id: 'STORE-001', name: 'Main Store' }],
-  settings: { calendarMode: 'both' },
+  stores: [{ id: 'STO-0001', code: 'STO-0001', name: 'Main Store', storeType: 'General', status: 'Active' }],
+  settings: {
+    calendarMode: 'both',
+    departments: ['Administration', 'Sales', 'Store', 'Finance', 'Human Resources'],
+    passwordPolicy: { minLength: 8, requireUppercase: false, requireNumber: false, requireSymbol: false }
+  },
+  accessControl: createDefaultAccessControl(),
+  companyPreferences: createDefaultCompanyPreferences(),
   systemLibrary: {},
   miscLibraries: {
     accountingPeriods: [],
@@ -85,14 +447,35 @@ export function initializeData() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(seedData));
   }
   const data = getData();
+  let storedData = {};
+  try {
+    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    if (parsed && typeof parsed === 'object') storedData = parsed;
+  } catch {
+    storedData = {};
+  }
   data.miscLibraries = { ...seedData.miscLibraries, ...(data.miscLibraries || {}) };
+  data.settings = {
+    ...seedData.settings,
+    ...(data.settings || {}),
+    passwordPolicy: {
+      ...seedData.settings.passwordPolicy,
+      ...(data.settings?.passwordPolicy || {})
+    }
+  };
+  const savedCalendarMode = ['both', 'gc', 'ec'].includes(storedData.companyPreferences?.calendarMode)
+    ? storedData.companyPreferences.calendarMode
+    : data.settings.calendarMode;
+  data.companyPreferences = normalizeCompanyPreferences(data.companyPreferences);
+  data.companyPreferences.calendarMode = ['both', 'gc', 'ec'].includes(savedCalendarMode) ? savedCalendarMode : 'both';
+  data.accessControl = normalizeAccessControl(data.accessControl, data);
   if (!(data.users || []).some(user => String(user.username).toUpperCase() === 'SYSTEM ADMIN')) {
-    data.users = [{ username: 'SYSTEM ADMIN', password: '123456789', employeeName: 'System Administrator', role: 'System Administrator', photo: '' }, ...(data.users || [])];
+    data.users = [{ username: 'SYSTEM ADMIN', password: '123456789', employeeName: 'System Administrator', role: 'System Administrator', department: 'Administration', photo: '' }, ...(data.users || [])];
     saveData(data);
   } else {
     data.users = (data.users || []).map(user =>
       String(user.username).toUpperCase() === 'SYSTEM ADMIN'
-        ? { ...user, password: '123456789', employeeName: 'System Administrator', role: 'System Administrator' }
+        ? { ...user, password: user.password || '123456789', employeeName: user.employeeName || 'System Administrator', role: 'System Administrator', department: user.department || 'Administration' }
         : user
     );
     saveData(data);
@@ -107,6 +490,34 @@ export function getData() {
   } catch {
     return { ...seedData };
   }
+}
+
+export function getDepartments(settings = getData().settings) {
+  const departments = Array.isArray(settings?.departments) ? settings.departments : seedData.settings.departments;
+  const cleaned = [...new Set(departments.map(department => String(department || '').trim()).filter(Boolean))];
+  return cleaned.length ? cleaned : seedData.settings.departments;
+}
+
+export function getActiveDepartments(data = getData()) {
+  const activeNames = new Set(getAccessControl(data).departments.filter(department => department.isActive).map(department => department.name));
+  return getDepartments(data.settings).filter(name => activeNames.has(name));
+}
+
+export function getPasswordPolicy(settings = getData().settings) {
+  const policy = { ...seedData.settings.passwordPolicy, ...(settings?.passwordPolicy || {}) };
+  const minLength = Number(policy.minLength);
+  return {
+    ...policy,
+    minLength: Number.isInteger(minLength) ? Math.min(64, Math.max(8, minLength)) : 8
+  };
+}
+
+export function validatePassword(password, policy = getPasswordPolicy()) {
+  if (password.length < policy.minLength) return `Password must contain at least ${policy.minLength} characters.`;
+  if (policy.requireUppercase && !/[A-Z]/.test(password)) return 'Password must contain at least one uppercase letter.';
+  if (policy.requireNumber && !/\d/.test(password)) return 'Password must contain at least one number.';
+  if (policy.requireSymbol && !/[^A-Za-z0-9]/.test(password)) return 'Password must contain at least one symbol.';
+  return '';
 }
 
 export function saveData(data) {
@@ -144,11 +555,15 @@ export function refreshNotifications() {
   const data = getData();
   const now = new Date();
   const notifications = [];
+  const notificationSettings = data.settings?.notificationSettings || {};
+  const quantityByItem = new Map();
+  (data.stockBalances || []).forEach(row => {
+    const previousQuantity = quantityByItem.has(row.item) ? quantityByItem.get(row.item) : 0;
+    quantityByItem.set(row.item, previousQuantity + Number(row.quantity || 0));
+  });
   (data.items || []).forEach(item => {
-    const quantity = (data.stockBalances || [])
-      .filter(row => row.item === (item.name || item.code))
-      .reduce((sum, row) => sum + Number(row.quantity || 0), 0);
-    if (Number(item.minimumStock || 0) > quantity) {
+    const quantity = quantityByItem.get(item.name || item.code) ?? 0;
+    if (notificationSettings.lowStock !== false && Number(item.minimumStock || 0) > quantity) {
       notifications.push({
         id: `stock-${item.id || item.code}`,
         subject: 'Minimum stock alert',
@@ -157,7 +572,7 @@ export function refreshNotifications() {
         read: false
       });
     }
-    if (item.expiryDate) {
+    if (notificationSettings.expiry !== false && item.expiryDate) {
       const expiry = new Date(`${item.expiryDate}T23:59:59`);
       const days = Math.ceil((expiry - now) / 86400000);
       if (days <= 30) {
@@ -171,7 +586,8 @@ export function refreshNotifications() {
       }
     }
   });
-  (data.tasks || []).filter(task => task.status !== 'Completed').forEach(task => {
+  (notificationSettings.pendingTasks !== false ? data.tasks || [] : [])
+    .filter(task => task.status !== 'Completed').forEach(task => {
     notifications.push({
       id: `task-${task.id}`,
       subject: 'Pending task',
@@ -198,10 +614,12 @@ export function logActivity(description, moduleName = 'System', action = 'Action
     id: generateReferenceNumber('ACT'),
     employeeName: session?.employeeName || 'System Administrator',
     username: session?.username || 'SYSTEM ADMIN',
+    department: session?.department || '',
     moduleName,
     description,
     action,
     reference,
+    status: 'Success',
     date: new Date().toISOString().slice(0, 10),
     time: new Date().toLocaleTimeString()
   }, ...(current || [])]);
@@ -212,7 +630,14 @@ export function getSession() {
 }
 
 export function startSession(user) {
-  const session = { username: user.username, employeeName: user.employeeName, role: user.role, photo: user.photo || '' };
+  const access = getAccessControl();
+  const roleIds = getUserRoleIds(user, access);
+  const session = {
+    username: user.username, employeeName: user.employeeName,
+    role: user.role || access.roles.find(role => role.id === roleIds[0])?.name || 'Employee',
+    roleIds, roles: roleIds.map(id => access.roles.find(role => role.id === id)?.name).filter(Boolean),
+    department: user.department || '', photo: user.photo || ''
+  };
   sessionStorage.setItem('nexora_session', JSON.stringify(session));
   logActivity('User logged in', 'Security', 'Login');
   return session;
