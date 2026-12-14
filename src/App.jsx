@@ -2,6 +2,7 @@ import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import Layout from './layouts/Layout';
 import ModuleErrorBoundary from './components/ModuleErrorBoundary';
+import SuperAdmin, { SuperAdminLogin } from './pages/SuperAdmin';
 import {
   ACCESS_CONTROL_EVENT, COMPANY_PREFERENCES_EVENT, endSession, getCompanyPreferences, getSession,
   hasPermission, initializeData
@@ -69,17 +70,35 @@ export default function App() {
 
   const handleLogin = authenticatedSession => {
     setSession(authenticatedSession);
-    navigate('/dashboard', { replace: true });
+    navigate(authenticatedSession.roleType === 'SUPER_ADMIN' ? '/super-admin/dashboard' : '/dashboard', { replace: true });
   };
 
   if (!session) {
-    return <Routes><Route path="*" element={<AsyncPage label="login"><Login onLogin={handleLogin} /></AsyncPage>} /></Routes>;
+    return <Routes>
+      <Route path="/super-admin/login" element={<AsyncPage label="Super Admin login"><SuperAdminLogin onLogin={handleLogin} /></AsyncPage>} />
+      <Route path="/super-admin" element={<Navigate to="/super-admin/login" replace />} />
+      <Route path="/platform-control-portal" element={<Navigate to="/super-admin/login" replace />} />
+      <Route path="/login" element={<AsyncPage label="login"><Login onLogin={handleLogin} /></AsyncPage>} />
+      <Route path="/" element={<Navigate to="/login" replace />} />
+      <Route path="*" element={<Navigate to="/login" replace />} />
+    </Routes>;
   }
 
   const logout = () => {
     endSession();
     setSession(null);
   };
+
+  if (session.roleType === 'SUPER_ADMIN') {
+    return <Routes>
+      <Route path="/super-admin/dashboard" element={<AsyncPage label="Super Admin"><SuperAdmin onLogout={logout} /></AsyncPage>} />
+      <Route path="/super-admin/login" element={<Navigate to="/super-admin/dashboard" replace />} />
+      <Route path="/super-admin" element={<Navigate to="/super-admin/dashboard" replace />} />
+      <Route path="/platform-control-portal" element={<Navigate to="/super-admin/dashboard" replace />} />
+      <Route path="/login" element={<Navigate to="/super-admin/dashboard" replace />} />
+      <Route path="*" element={<Navigate to="/super-admin/dashboard" replace />} />
+    </Routes>;
+  }
 
   return (
     <Routes>
@@ -92,6 +111,9 @@ export default function App() {
         <Route path="/settings" element={<AsyncPage label="settings"><SystemSettings /></AsyncPage>} />
         <Route path="/settings/:section" element={<AsyncPage label="settings"><SystemSettings /></AsyncPage>} />
         <Route path="/module/:moduleKey" element={<ModuleRoute companyPreferences={companyPreferences} accessRevision={accessRevision} />} />
+        <Route path="/super-admin/login" element={<Navigate to="/dashboard" replace />} />
+        <Route path="/super-admin/dashboard" element={<Navigate to="/dashboard" replace />} />
+        <Route path="/super-admin" element={<Navigate to="/dashboard" replace />} />
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Route>
     </Routes>

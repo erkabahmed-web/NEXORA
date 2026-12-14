@@ -1,4 +1,6 @@
 export const STORAGE_KEY = 'nexora_data';
+export const COMPANIES_KEY = 'nexora_companies';
+export const SUPER_ADMIN_CREDENTIALS_KEY = 'nexora_super_admin';
 export const COMPANY_PREFERENCES_EVENT = 'nexora:company-preferences-updated';
 export const ACCESS_CONTROL_EVENT = 'nexora:access-control-updated';
 
@@ -357,9 +359,9 @@ export function saveCompanyPreferences(preferences) {
 }
 
 export const seedData = {
-  company: { name: 'Erkab Store', branch: 'Main Branch' },
-  users: [{ username: 'SYSTEM ADMIN', password: '123456789', employeeName: 'System Administrator', role: 'System Administrator', department: 'Administration', photo: '' }],
-  employees: [{ id: 'EMP-001', code: 'EMP-00001', fullName: 'System Administrator', title: 'Mr.', firstName: 'System', lastName: 'Administrator', username: 'SYSTEM ADMIN', role: 'System Administrator', status: 'Active', state: 'Active', department: 'Administration', position: 'System Administrator', mobilePhone: '+251911000000' }],
+  company: { name: 'AMAN INFOTECH', branch: 'Main Branch', companyId: 'NXR-0001' },
+  users: [{ username: 'SYSTEM ADMIN', password: '123456789', employeeName: 'System Administrator', role: 'System Administrator', department: 'Administration', photo: '', companyId: 'NXR-0001' }],
+  employees: [{ id: 'EMP-001', code: 'EMP-00001', fullName: 'System Administrator', title: 'Mr.', firstName: 'System', lastName: 'Administrator', username: 'SYSTEM ADMIN', role: 'System Administrator', status: 'Active', state: 'Active', department: 'Administration', position: 'System Administrator', mobilePhone: '+251911000000', companyId: 'NXR-0001' }],
   customers: [{ id: 'CUS-001', code: 'CUS-00001', partyType: 'Organizational', organizationName: 'Addis Retail PLC', name: 'Addis Retail PLC', category: 'Corporate Customer', mobilePhone: '+251911123456', email: 'info@addisretail.com', tinNumber: 'TIN-100001', state: 'Active' }],
   suppliers: [{ id: 'SUP-001', code: 'SUP-00001', partyType: 'Organizational', organizationName: 'Ethio Supply PLC', name: 'Ethio Supply PLC', category: 'Local Supplier', mobilePhone: '+251911654321', email: 'supply@ethio.example', tinNumber: 'TIN-200001', state: 'Active' }],
   items: [{ id: 'ITEM-001', code: 'ITEM-00001', name: 'Printer Paper A4', localCode: 'PPR-A4', internationalCode: 'A4-80G', category: 'Consumables', uom: 'Box', cost: 450, sellingPrice: 520, tax: 'VAT 15%', state: 'Active', minimumStock: 10, maximumStock: 100, reorderLevel: 20, registrationDate: '2026-01-10' }],
@@ -447,6 +449,13 @@ export function initializeData() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(seedData));
   }
   const data = getData();
+  data.company = {
+    ...data.company,
+    name: !data.company?.name || data.company.name === 'Erkab Store' ? 'AMAN INFOTECH' : data.company.name,
+    companyId: data.company?.companyId || 'NXR-0001'
+  };
+  data.users = (data.users || []).map(user => ({ ...user, companyId: user.companyId || 'NXR-0001' }));
+  data.employees = (data.employees || []).map(employee => ({ ...employee, companyId: employee.companyId || 'NXR-0001' }));
   let storedData = {};
   try {
     const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY));
@@ -470,21 +479,28 @@ export function initializeData() {
   data.companyPreferences.calendarMode = ['both', 'gc', 'ec'].includes(savedCalendarMode) ? savedCalendarMode : 'both';
   data.accessControl = normalizeAccessControl(data.accessControl, data);
   if (!(data.users || []).some(user => String(user.username).toUpperCase() === 'SYSTEM ADMIN')) {
-    data.users = [{ username: 'SYSTEM ADMIN', password: '123456789', employeeName: 'System Administrator', role: 'System Administrator', department: 'Administration', photo: '' }, ...(data.users || [])];
+    data.users = [{ username: 'SYSTEM ADMIN', password: '123456789', employeeName: 'System Administrator', role: 'System Administrator', department: 'Administration', photo: '', companyId: 'NXR-0001' }, ...(data.users || [])];
     saveData(data);
   } else {
     data.users = (data.users || []).map(user =>
       String(user.username).toUpperCase() === 'SYSTEM ADMIN'
-        ? { ...user, password: user.password || '123456789', employeeName: user.employeeName || 'System Administrator', role: 'System Administrator', department: user.department || 'Administration' }
+        ? { ...user, password: user.password || '123456789', employeeName: user.employeeName || 'System Administrator', role: 'System Administrator', department: user.department || 'Administration', companyId: user.companyId || 'NXR-0001' }
         : user
     );
     saveData(data);
   }
+  initializeTenantRegistry();
   return getData();
 }
 
 export function getData() {
   try {
+    const session = getSession();
+    if (session?.companyId) {
+      const key = session.companyId === 'NXR-0001' ? STORAGE_KEY : `nexora_tenant_${session.companyId}`;
+      const tenantParsed = JSON.parse(localStorage.getItem(key));
+      if (tenantParsed && typeof tenantParsed === 'object') return { ...seedData, ...tenantParsed };
+    }
     const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY));
     return parsed && typeof parsed === 'object' ? { ...seedData, ...parsed } : { ...seedData };
   } catch {
@@ -521,7 +537,11 @@ export function validatePassword(password, policy = getPasswordPolicy()) {
 }
 
 export function saveData(data) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  const session = getSession();
+  const key = session?.companyId && session.companyId !== 'NXR-0001'
+    ? `nexora_tenant_${session.companyId}`
+    : STORAGE_KEY;
+  localStorage.setItem(key, JSON.stringify(data));
   return data;
 }
 
@@ -543,6 +563,244 @@ export function clearData() {
   const fresh = JSON.parse(JSON.stringify(seedData));
   saveData(fresh);
   return fresh;
+}
+
+export function initializeTenantRegistry() {
+  const existing = getCompanies();
+  if (!existing.length) {
+    const aman = {
+      id: 'NXR-0001',
+      verificationCode: 'NXR-K8P4-X9M2-C001',
+      registrationNumber: 1,
+      name: 'AMAN INFOTECH',
+      logo: '',
+      email: '',
+      phone: '',
+      address: '',
+      country: '',
+      businessType: 'Private Limited Company (PLC)',
+      tinNumber: '',
+      subscriptionPlan: 'Enterprise',
+      subscriptionStartDate: new Date().toISOString().slice(0, 10),
+      subscriptionExpiryDate: '',
+      subscriptionStatus: 'Active',
+      status: 'Active',
+      systemAdmin: { fullName: 'System Administrator', username: 'SYSTEM ADMIN', email: '', password: '123456789' },
+      createdAt: new Date().toISOString()
+    };
+    localStorage.setItem(COMPANIES_KEY, JSON.stringify([aman]));
+  } else {
+    const normalized = existing.map((company, index) => {
+      if (company.verificationCode) return company;
+      const registrationNumber = Number(company.registrationNumber) || index + 1;
+      return {
+        ...company,
+        registrationNumber,
+        verificationCode: company.id === 'NXR-0001'
+          ? 'NXR-K8P4-X9M2-C001'
+          : `NXR-${randomCvcSegment()}-${randomCvcSegment()}-C${String(registrationNumber).padStart(3, '0')}`
+      };
+    });
+    localStorage.setItem(COMPANIES_KEY, JSON.stringify(normalized));
+  }
+  if (!localStorage.getItem(SUPER_ADMIN_CREDENTIALS_KEY)) {
+    localStorage.setItem(SUPER_ADMIN_CREDENTIALS_KEY, JSON.stringify({
+      username: 'SUPER ADMIN',
+      password: '123456789',
+      fullName: 'NEXORA Super Administrator'
+    }));
+  }
+  return getCompanies();
+}
+
+export function getCompanies() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(COMPANIES_KEY));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function getCompanyById(companyId) {
+  return getCompanies().find(company => company.id === String(companyId || '').trim().toUpperCase()) || null;
+}
+
+function randomCvcSegment() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let value = '';
+  for (let index = 0; index < 4; index += 1) {
+    value += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return value;
+}
+
+export function generateCompanyVerificationCode(companies = getCompanies()) {
+  const registrationNumbers = companies
+    .map(company => Number(company.registrationNumber))
+    .filter(number => Number.isFinite(number));
+  const nextNumber = registrationNumbers.length ? Math.max(...registrationNumbers) + 1 : 1;
+  let code;
+  do {
+    code = `NXR-${randomCvcSegment()}-${randomCvcSegment()}-C${String(nextNumber).padStart(3, '0')}`;
+  } while (companies.some(company => company.verificationCode === code));
+  return { code, registrationNumber: nextNumber };
+}
+
+export function getCompanyByVerificationCode(verificationCode) {
+  const normalized = String(verificationCode || '').trim().toUpperCase();
+  return getCompanies().find(company =>
+    String(company.verificationCode || '').toUpperCase() === normalized
+    || (!company.verificationCode && company.id === normalized)
+  ) || null;
+}
+
+export function generateCompanyId(companies = getCompanies()) {
+  const ids = companies.map(company => Number(String(company.id || '').replace(/\D/g, ''))).filter(Number.isFinite);
+  const next = ids.length ? Math.max(...ids) + 1 : 1;
+  return `NXR-${String(next).padStart(4, '0')}`;
+}
+
+export function isSubscriptionExpired(company) {
+  if (!company?.subscriptionExpiryDate) return false;
+  return new Date(`${company.subscriptionExpiryDate}T23:59:59`) < new Date();
+}
+
+export function registerCompany(form) {
+  const companies = getCompanies();
+  const companyId = generateCompanyId(companies);
+  const generatedCvc = generateCompanyVerificationCode(companies);
+  const tin = String(form.tinNumber || '').trim();
+  if (tin && companies.some(company => String(company.tinNumber || '').trim().toLowerCase() === tin.toLowerCase())) {
+    throw new Error('That TIN number is already registered to another company.');
+  }
+  const company = {
+    id: companyId,
+    verificationCode: generatedCvc.code,
+    registrationNumber: generatedCvc.registrationNumber,
+    name: String(form.name || '').trim(),
+    logo: form.logo || '',
+    email: String(form.email || '').trim(),
+    phone: String(form.phone || '').trim(),
+    address: String(form.address || '').trim(),
+    country: String(form.country || '').trim(),
+    businessType: String(form.businessType || '').trim(),
+    tinNumber: tin,
+    subscriptionPlan: String(form.subscriptionPlan || 'Standard').trim(),
+    subscriptionStartDate: form.subscriptionStartDate || '',
+    subscriptionExpiryDate: form.subscriptionExpiryDate || '',
+    subscriptionStatus: form.subscriptionStatus || 'Active',
+    status: form.status || 'Active',
+    systemAdmin: {
+      fullName: String(form.systemAdminFullName || '').trim(),
+      username: String(form.systemAdminUsername || '').trim(),
+      email: String(form.systemAdminEmail || '').trim(),
+      password: String(form.initialPassword || '')
+    },
+    createdAt: new Date().toISOString()
+  };
+  if (!company.name) throw new Error('Company name is required.');
+  if (!company.systemAdmin.username || !company.systemAdmin.password) {
+    throw new Error('Create a username and initial password for the System Admin.');
+  }
+  if (companies.some(item => item.id === companyId)) throw new Error('The generated Company ID was already used.');
+  const nextCompanies = [...companies, company];
+  localStorage.setItem(COMPANIES_KEY, JSON.stringify(nextCompanies));
+
+  const tenantData = JSON.parse(JSON.stringify(seedData));
+  tenantData.company = { name: company.name, branch: 'Main Branch', companyId };
+  tenantData.users = [{
+    username: company.systemAdmin.username,
+    password: company.systemAdmin.password,
+    employeeName: company.systemAdmin.fullName || 'System Administrator',
+    role: 'System Administrator',
+    department: 'Administration',
+    photo: '',
+    companyId
+  }];
+  tenantData.employees = [{
+    id: 'EMP-001',
+    code: 'EMP-00001',
+    fullName: company.systemAdmin.fullName || 'System Administrator',
+    title: 'Mr.',
+    firstName: company.systemAdmin.fullName || 'System',
+    lastName: 'Administrator',
+    username: company.systemAdmin.username,
+    role: 'System Administrator',
+    status: 'Active',
+    state: 'Active',
+    department: 'Administration',
+    position: 'System Administrator',
+    companyId
+  }];
+  tenantData.customers = [];
+  tenantData.suppliers = [];
+  tenantData.items = [];
+  tenantData.products = [];
+  tenantData.services = [];
+  localStorage.setItem(`nexora_tenant_${companyId}`, JSON.stringify(tenantData));
+  return company;
+}
+
+export function updateCompany(companyId, updates) {
+  const companies = getCompanies();
+  const current = companies.find(company => company.id === companyId);
+  if (!current) throw new Error('Company not found.');
+  const tin = String(updates.tinNumber ?? current.tinNumber ?? '').trim();
+  if (tin && companies.some(company => company.id !== companyId && String(company.tinNumber || '').trim().toLowerCase() === tin.toLowerCase())) {
+    throw new Error('That TIN number is already registered to another company.');
+  }
+  const next = companies.map(company => company.id === companyId ? { ...company, ...updates, id: companyId, tinNumber: tin } : company);
+  localStorage.setItem(COMPANIES_KEY, JSON.stringify(next));
+  const tenantKey = companyId === 'NXR-0001' ? STORAGE_KEY : `nexora_tenant_${companyId}`;
+  const tenantData = JSON.parse(localStorage.getItem(tenantKey) || JSON.stringify(seedData));
+  tenantData.company = {
+    ...(tenantData.company || {}),
+    name: updates.name ?? current.name,
+    companyId
+  };
+  localStorage.setItem(tenantKey, JSON.stringify(tenantData));
+  return next.find(company => company.id === companyId);
+}
+
+export function getSuperAdminCredentials() {
+  try {
+    return JSON.parse(localStorage.getItem(SUPER_ADMIN_CREDENTIALS_KEY)) || { username: 'SUPER ADMIN', password: '123456789' };
+  } catch {
+    return { username: 'SUPER ADMIN', password: '123456789' };
+  }
+}
+
+export function startSuperAdminSession(credentials) {
+  const session = {
+    username: credentials.username,
+    employeeName: credentials.fullName || 'Super Administrator',
+    role: 'Super Administrator',
+    roleType: 'SUPER_ADMIN',
+    companyId: null
+  };
+  sessionStorage.setItem('nexora_session', JSON.stringify(session));
+  return session;
+}
+
+export function validateCompanyLogin(companyId, username, password) {
+  const company = getCompanyByVerificationCode(companyId) || getCompanyById(companyId);
+  if (!company) return { error: 'Company Verification Code (CVC) not found.' };
+  if (company.status !== 'Active') return { error: 'This company account is inactive. Contact NEXORA administration.' };
+  if (company.subscriptionStatus === 'Suspended') return { error: 'This company subscription is suspended.' };
+  if (company.subscriptionStatus === 'Expired' || isSubscriptionExpired(company)) return { error: 'This company subscription has expired.' };
+  const key = company.id === 'NXR-0001' ? STORAGE_KEY : `nexora_tenant_${company.id}`;
+  const tenantData = JSON.parse(localStorage.getItem(key) || 'null');
+  if (!tenantData) return { error: 'Company data is unavailable.' };
+  const user = (tenantData.users || []).find(item =>
+    String(item.username || '').toLowerCase() === String(username || '').trim().toLowerCase()
+    && item.password === password
+  );
+  if (!user) return { error: 'Invalid username or password.' };
+  if (user.isActive === false || String(user.status || 'Active').toLowerCase() === 'inactive') {
+    return { error: 'This account is inactive. Contact a system administrator.' };
+  }
+  return { company, user };
 }
 
 export function getStockBalance(item, store = 'Main Store') {
@@ -630,14 +888,29 @@ export function getSession() {
 }
 
 export function startSession(user) {
+  const preliminary = {
+    username: user.username,
+    employeeName: user.employeeName,
+    role: user.role || 'Employee',
+    roleIds: [],
+    roles: [],
+    department: user.department || '',
+    photo: user.photo || '',
+    companyId: user.companyId || 'NXR-0001',
+    roleType: String(user.role || '').toLowerCase() === 'system administrator' ? 'COMPANY_SYSTEM_ADMIN' : 'COMPANY_USER'
+  };
+  sessionStorage.setItem('nexora_session', JSON.stringify(preliminary));
   const access = getAccessControl();
   const roleIds = getUserRoleIds(user, access);
   const session = {
     username: user.username, employeeName: user.employeeName,
     role: user.role || access.roles.find(role => role.id === roleIds[0])?.name || 'Employee',
     roleIds, roles: roleIds.map(id => access.roles.find(role => role.id === id)?.name).filter(Boolean),
-    department: user.department || '', photo: user.photo || ''
+    department: user.department || '', photo: user.photo || '',
+    companyId: user.companyId || 'NXR-0001',
+    roleType: String(user.role || '').toLowerCase() === 'system administrator' ? 'COMPANY_SYSTEM_ADMIN' : 'COMPANY_USER'
   };
+  localStorage.setItem('nexora_last_company_id', session.companyId);
   sessionStorage.setItem('nexora_session', JSON.stringify(session));
   logActivity('User logged in', 'Security', 'Login');
   return session;

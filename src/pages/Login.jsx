@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { Keyboard } from 'lucide-react';
-import { getData, getPasswordPolicy, saveData, startSession, validatePassword } from '../services/storage';
+import {
+  getCompanyByVerificationCode, getData, getPasswordPolicy, initializeTenantRegistry, saveData,
+  startSession, validateCompanyLogin, validatePassword
+} from '../services/storage';
 import AppFooter from '../components/AppFooter';
 
 export default function Login({ onLogin }) {
@@ -13,10 +16,19 @@ export default function Login({ onLogin }) {
   const [shift, setShift] = useState(false);
   const [activeField, setActiveField] = useState('username');
   const [error, setError] = useState('');
+  const [companyId, setCompanyId] = useState('');
+  const [identifiedCompany, setIdentifiedCompany] = useState(() => {
+    const companies = initializeTenantRegistry();
+    const lastCompanyId = localStorage.getItem('nexora_last_company_id');
+    return companies.find(company => company.id === lastCompanyId) || null;
+  });
   const passwordPolicy = getPasswordPolicy(getData().settings);
 
   const submit = e => {
     e.preventDefault();
+    initializeTenantRegistry();
+    const normalizedCompanyId = String(companyId).trim().toUpperCase();
+    if (!normalizedCompanyId) { setError('Enter a Company Verification Code (CVC).'); return; }
     const data = getData();
     if (firstRun) {
       const accountName = username.trim();
@@ -24,7 +36,7 @@ export default function Login({ onLogin }) {
       const passwordError = validatePassword(password, passwordPolicy);
       if (passwordError) { setError(passwordError); return; }
       if (password !== confirmPassword) { setError('Passwords do not match.'); return; }
-      const user = { username: accountName, password, employeeName: 'System Administrator', role: 'System Administrator', photo: '' };
+      const user = { username: accountName, password, employeeName: 'System Administrator', role: 'System Administrator', photo: '', companyId: normalizedCompanyId };
       data.users = [user];
       data.employees = (data.employees || []).map(employee =>
         employee.id === 'EMP-001' ? { ...employee, username: accountName } : employee
@@ -34,18 +46,16 @@ export default function Login({ onLogin }) {
       onLogin(startSession(user));
       return;
     }
-    const user = data.users.find(u => u.username.toLowerCase() === username.toLowerCase() && u.password === password);
-    if (!user) { setError('Invalid username or password.'); return; }
-    if (user.isActive === false || String(user.status || user.state || 'Active').toLowerCase() === 'inactive') {
-      setError('This account is inactive. Contact a system administrator.');
-      return;
-    }
+    const loginResult = validateCompanyLogin(normalizedCompanyId, username, password);
+    if (loginResult.error) { setError(loginResult.error); return; }
+    const user = loginResult.user;
     onLogin(startSession(user));
   };
 
   const updateActiveField = update => {
     if (activeField === 'username') setUsername(update);
     else if (activeField === 'confirmPassword') setConfirmPassword(update);
+    else if (activeField === 'companyId') setCompanyId(update);
     else setPassword(update);
   };
 
@@ -57,26 +67,39 @@ export default function Login({ onLogin }) {
   };
 
   const keys = ['qwertyuiop'.split(''), 'asdfghjkl'.split(''), 'zxcvbnm'.split(''), ['1','2','3','4','5','6','7','8','9','0']];
-  const company = getData().company || { name: 'Erkab Store', branch: 'Main Branch' };
+  const company = identifiedCompany
+    ? { name: identifiedCompany.name }
+    : { name: 'Company Login' };
 
   return (
     <div className="login-page">
       <section className="login-brand-panel">
         <div className="login-full-brand">
-          <span className="brand-mark full-brand-mark">N</span>
+          {identifiedCompany?.logo
+            ? <img className="full-brand-logo" src={identifiedCompany.logo} alt={`${identifiedCompany.name} logo`} />
+            : <span className="brand-mark full-brand-mark">N</span>}
           <div><h1>NEXORA</h1><p>SMART BUSINESS & INVENTORY MANAGEMENT</p></div>
         </div>
         <div className="login-company">
           <span>WELCOME TO</span>
           <h2>{company.name}</h2>
-          <p>{company.branch}</p>
         </div>
         <div className="login-brand-footer">Smarter operations. Clearer decisions.</div>
       </section>
       <form className="login-card" onSubmit={submit} autoComplete="off">
         <div className="login-form-heading"><span>{firstRun ? 'FIRST-TIME SETUP' : 'ACCOUNT ACCESS'}</span><h2>{firstRun ? 'Create administrator' : 'Welcome back'}</h2><p>{firstRun ? 'Set up the administrator account for this browser.' : 'Sign in to continue to your workspace.'}</p></div>
-        <div className="login-avatar">A</div>
+        <div className="login-avatar">{identifiedCompany?.logo
+          ? <img src={identifiedCompany.logo} alt="" />
+          : (identifiedCompany?.name?.[0] || 'A')}</div>
         {error && <div className="error-banner">{error}</div>}
+        <label>Company Verification Code (CVC)
+          <input className="login-credential-input" placeholder="NXR-XXXX-XXXX-C###" value={companyId} onFocus={() => setActiveField('companyId')} onChange={e => {
+            const value = e.target.value.toUpperCase();
+            setCompanyId(value);
+            setIdentifiedCompany(getCompanyByVerificationCode(value));
+            setError('');
+          }} autoComplete="off" required />
+        </label>
         <label>{firstRun ? 'Administrator username' : 'Username'}
           <input className="login-credential-input" placeholder="Enter username" value={username} onFocus={() => setActiveField('username')} onChange={e => setUsername(e.target.value)} autoComplete="off" />
         </label>
@@ -86,6 +109,7 @@ export default function Login({ onLogin }) {
         {firstRun && <label>Confirm password
           <input type={showPassword ? 'text' : 'password'} value={confirmPassword} onFocus={() => setActiveField('confirmPassword')} onChange={e => setConfirmPassword(e.target.value)} autoComplete="new-password" minLength={passwordPolicy.minLength} required />
         </label>}
+        <button className="login-forgot" type="button" onClick={() => setError('Password recovery must be handled by the company System Administrator.')}>Forgot Password?</button>
         <button className="primary login-button" type="submit">{firstRun ? 'Create administrator' : 'Login'}</button>
       </form>
       <button className="keyboard-toggle" onClick={() => setKeyboard(v => !v)} aria-label="Open keyboard"><Keyboard className="keyboard-icon" aria-hidden="true" /></button>
