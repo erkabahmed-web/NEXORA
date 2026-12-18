@@ -1,11 +1,18 @@
-import React, { lazy, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
-import { Construction } from 'lucide-react';
+import { Construction, Eye } from 'lucide-react';
 import { getActiveDepartments, getCompanyPreferenceModule, getCompanyPreferences, getData, getPasswordPolicy, validatePassword, updateData, deleteData, generateReferenceNumber, logActivity, clearData, saveData, getStockBalance, getSession, hasPermission, isCompanyModuleActive } from '../services/storage';
+import TradeElements, { getTradeElementKey, getTradeElementName, TradeElementSelector } from '../components/TradeElements';
+import VoucherPreview from '../components/VoucherPreview';
+import ProfessionalReportPreview from '../components/ProfessionalReportPreview';
+import { calculateOperationTotals, ETHIOPIAN_PAYMENT_METHODS, generateVoucherNumber, getLoggedInEmployee, VOUCHER_PREFIXES } from '../utils/vouchers';
+import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { REPORTS } from '../utils/reporting';
 
 const MiscLibrary = lazy(() => import('./MiscLibrary'));
 const SystemLibrary = lazy(() => import('./SystemLibrary'));
 const SalesVouchers = lazy(() => import('./SalesVouchers'));
+const ProfessionalReports = lazy(() => import('./ProfessionalReports'));
 
 const configs = {
   item: { title:'Items', section:'items', fields:[['code','Item Code'],['name','Item Name'],['category','Category'],['description','Description'],['unit','Unit'],['minimumStock','Minimum Stock','number'],['maximumStock','Maximum Stock','number'],['reorderLevel','Reorder Level','number'],['barcode','Barcode'],['status','Status','select:Active,Inactive'],['registrationDate','Registration Date','date'],['expiryDate','Expiry Date','date']] },
@@ -14,18 +21,18 @@ const configs = {
   employee:{title:'Employees',section:'employees',fields:[['id','Employee ID'],['fullName','Full Name'],['gender','Gender','select:Male,Female,Other'],['dateOfBirth','Date of Birth','date'],['phone','Phone'],['email','Email'],['address','Address'],['department','Department'],['position','Position'],['employmentDate','Employment Date','date'],['username','Username'],['role','User Role'],['status','Account Status','select:Active,Inactive']]},
   customer:{title:'Customers',section:'customers',fields:[['code','Customer Code'],['customerType','Customer Type','select:Personal,Organizational'],['name','Name / Organization'],['phone','Phone'],['email','Email'],['address','Address'],['identification','ID / Tax Number'],['contactPerson','Contact Person']]},
   supplier:{title:'Suppliers',section:'suppliers',fields:[['code','Supplier Code'],['supplierType','Supplier Type','select:Personal,Organizational'],['name','Name / Organization'],['phone','Phone'],['email','Email'],['address','Address'],['identification','Tax Identification'],['contactPerson','Contact Person']]},
-  'cash-sales':{title:'Cash Sales',section:'sales',transaction:true,stockEffect:'sale',fields:[['customer','Customer','customer'],['item','Item / Product','item'],['quantity','Quantity','number'],['unitPrice','Unit Price','number'],['discount','Discount','number'],['tax','Tax','number'],['paymentMethod','Payment Method','select:Cash,Card,Bank Transfer'],['amountPaid','Amount Paid','number']]},
-  'credit-sales':{title:'Credit Sales',section:'creditSales',transaction:true,stockEffect:'sale',fields:[['customer','Customer','customer'],['item','Item / Product','item'],['quantity','Quantity','number'],['unitPrice','Unit Price','number'],['discount','Discount','number'],['tax','Tax','number'],['dueDate','Due Date','date'],['amountPaid','Amount Paid','number']]},
-  'sales-adjustment':{title:'Sales Adjustments',section:'salesAdjustments',transaction:true,fields:[['salesReference','Original Sales Reference'],['adjustmentDate','Adjustment Date','date'],['reason','Adjustment Reason'],['previousAmount','Previous Amount','number'],['adjustedAmount','Adjusted Amount','number'],['status','Status','select:Pending,Approved,Rejected']]},
-  'sales-return':{title:'Sales Returns',section:'salesReturns',transaction:true,fields:[['salesReference','Original Sales Reference'],['customer','Customer','customer'],['item','Returned Item','item'],['quantity','Returned Quantity','number'],['reason','Return Reason'],['refundAmount','Refund Amount','number'],['status','Status','select:Pending,Accepted,Rejected']]},
-  'purchase-order':{title:'Purchase Orders',section:'purchaseOrders',transaction:true,fields:[['supplier','Supplier','supplier'],['orderDate','Order Date','date'],['expectedDate','Expected Delivery','date'],['item','Item','item'],['quantity','Quantity','number'],['unitCost','Unit Cost','number'],['discount','Discount','number'],['tax','Tax','number'],['status','Status','select:Pending,Ordered,Received,Cancelled']]},
-  'goods-receiving':{title:'Goods Receiving',section:'goodsReceipts',transaction:true,stockEffect:'receive',fields:[['purchaseReference','Purchase Order Reference'],['supplier','Supplier','supplier'],['item','Item','item'],['receivedQuantity','Received Quantity','number'],['damagedQuantity','Damaged Quantity','number'],['store','Store','store'],['batchNumber','Batch Number'],['expiryDate','Expiry Date','date'],['receivingDate','Receiving Date','date']]},
-  'store-request':{title:'Store Requests',section:'storeRequests',transaction:true,fields:[['department','Department'],['employee','Employee','employee'],['item','Required Item','item'],['quantity','Requested Quantity','number'],['purpose','Purpose'],['remarks','Remarks'],['requestDate','Request Date','date'],['status','Status','select:Pending,Approved,Rejected']]},
-  'store-issue':{title:'Store Issues',section:'storeIssues',transaction:true,stockEffect:'issue',fields:[['requestReference','Store Request Reference'],['issuingStore','Issuing Store','store'],['department','Receiving Department'],['item','Item','item'],['issuedQuantity','Issued Quantity','number'],['issuingEmployee','Issuing Employee','employee'],['receivingEmployee','Receiving Employee','employee'],['issueDate','Issue Date','date']]},
-  'store-transfer':{title:'Store Transfers',section:'storeTransfers',transaction:true,stockEffect:'transfer',fields:[['sourceStore','Source Store','store'],['destinationStore','Destination Store','store'],['item','Item','item'],['quantity','Quantity','number'],['reason','Transfer Reason'],['authorizedEmployee','Authorized Employee','employee'],['transferDate','Transfer Date','date'],['status','Status','select:Pending,Approved,Completed']]},
-  'store-return':{title:'Store Returns',section:'storeReturns',transaction:true,stockEffect:'return',fields:[['issueReference','Original Issue Reference'],['employee','Returning Employee','employee'],['store','Store','store'],['item','Item','item'],['quantity','Returned Quantity','number'],['condition','Return Condition','select:Good,Damaged,Lost'],['reason','Reason'],['returnDate','Return Date','date']]},
-  'stock-adjustment':{title:'Stock Adjustments',section:'stockAdjustments',transaction:true,stockEffect:'adjust',fields:[['item','Item','item'],['store','Store','store'],['systemQuantity','System Quantity','number'],['physicalQuantity','Physical Quantity','number'],['reason','Adjustment Reason'],['adjustmentDate','Adjustment Date','date'],['authorizedEmployee','Authorized Employee','employee'],['status','Status','select:Pending,Approved,Rejected']]},
-  'item-consumption':{title:'Item Consumption',section:'consumptions',transaction:true,stockEffect:'consume',fields:[['department','Department'],['item','Item','item'],['quantity','Quantity Consumed','number'],['consumptionDate','Consumption Date','date'],['purpose','Purpose'],['employee','Responsible Employee','employee'],['remarks','Remarks']]},
+  'cash-sales':{title:'Cash Sales',section:'sales',transaction:true,stockEffect:'sale',fields:[['customer','Customer','customer'],['item','Trade Element','item'],['quantity','Quantity','number'],['unitPrice','Unit Price','number'],['discount','Discount','number'],['tax','Tax','number'],['paymentMethod','Payment Method','payment-method'],['amountPaid','Amount Paid','number']]},
+  'credit-sales':{title:'Credit Sales',section:'creditSales',transaction:true,stockEffect:'sale',fields:[['customer','Customer','customer'],['item','Trade Element','item'],['quantity','Quantity','number'],['unitPrice','Unit Price','number'],['discount','Discount','number'],['tax','Tax','number'],['paymentMethod','Payment Method','payment-method'],['dueDate','Due Date','date'],['amountPaid','Amount Paid','number']]},
+  'sales-adjustment':{title:'Sales Adjustments',section:'salesAdjustments',transaction:true,fields:[['salesReference','Original Sales Reference'],['item','Trade Element','item'],['quantity','Quantity','number'],['adjustmentDate','Adjustment Date','date'],['reason','Adjustment Reason'],['previousAmount','Previous Amount','number'],['adjustedAmount','Adjusted Amount','number'],['status','Status','select:Pending,Approved,Rejected']]},
+  'sales-return':{title:'Sales Returns',section:'salesReturns',transaction:true,fields:[['salesReference','Original Sales Reference'],['customer','Customer','customer'],['item','Trade Element','item'],['quantity','Returned Quantity','number'],['reason','Return Reason'],['refundAmount','Refund Amount','number'],['status','Status','select:Pending,Accepted,Rejected']]},
+  'purchase-order':{title:'Purchase Orders',section:'purchaseOrders',transaction:true,fields:[['supplier','Supplier','supplier'],['orderDate','Order Date','date'],['expectedDate','Expected Delivery','date'],['item','Trade Element','item'],['quantity','Quantity','number'],['unitCost','Unit Cost','number'],['discount','Discount','number'],['tax','Tax','number'],['status','Status','select:Pending,Ordered,Received,Cancelled']]},
+  'goods-receiving':{title:'Goods Receiving',section:'goodsReceipts',transaction:true,stockEffect:'receive',fields:[['purchaseReference','Purchase Order Reference'],['supplier','Supplier','supplier'],['item','Trade Element','item'],['receivedQuantity','Received Quantity','number'],['damagedQuantity','Damaged Quantity','number'],['store','Store','store'],['batchNumber','Batch Number'],['expiryDate','Expiry Date','date'],['receivingDate','Receiving Date','date']]},
+  'store-request':{title:'Store Requests',section:'storeRequests',transaction:true,fields:[['department','Department'],['employee','Employee','employee'],['item','Trade Element','item'],['quantity','Requested Quantity','number'],['purpose','Purpose'],['remarks','Remarks'],['requestDate','Request Date','date'],['status','Status','select:Pending,Approved,Rejected']]},
+  'store-issue':{title:'Store Issues',section:'storeIssues',transaction:true,stockEffect:'issue',fields:[['requestReference','Store Request Reference'],['issuingStore','Issuing Store','store'],['department','Receiving Department'],['item','Trade Element','item'],['issuedQuantity','Issued Quantity','number'],['issuingEmployee','Issuing Employee','employee'],['receivingEmployee','Receiving Employee','employee'],['issueDate','Issue Date','date']]},
+  'store-transfer':{title:'Store Transfers',section:'storeTransfers',transaction:true,stockEffect:'transfer',fields:[['sourceStore','Source Store','store'],['destinationStore','Destination Store','store'],['item','Trade Element','item'],['quantity','Quantity','number'],['reason','Transfer Reason'],['authorizedEmployee','Authorized Employee','employee'],['transferDate','Transfer Date','date'],['status','Status','select:Pending,Approved,Completed']]},
+  'store-return':{title:'Store Returns',section:'storeReturns',transaction:true,fields:[['issueReference','Original Issue Reference'],['employee','Returning Employee','employee'],['store','Store','store'],['item','Trade Element','item'],['quantity','Returned Quantity','number'],['condition','Return Condition','select:Good,Damaged,Lost'],['reason','Reason'],['returnDate','Return Date','date']]},
+  'stock-adjustment':{title:'Stock Adjustments',section:'stockAdjustments',transaction:true,stockEffect:'adjust',fields:[['item','Trade Element','item'],['store','Store','store'],['systemQuantity','System Quantity','number'],['physicalQuantity','Physical Quantity','number'],['reason','Adjustment Reason'],['adjustmentDate','Adjustment Date','date'],['authorizedEmployee','Authorized Employee','employee'],['status','Status','select:Pending,Approved,Rejected']]},
+  'item-consumption':{title:'Item Consumption',section:'consumptions',transaction:true,fields:[['department','Department'],['item','Trade Element','item'],['quantity','Quantity Consumed','number'],['consumptionDate','Consumption Date','date'],['purpose','Purpose'],['employee','Responsible Employee','employee'],['remarks','Remarks']]},
   'opening-balance':{title:'Beginning Balance',section:'openingBalances',transaction:true,stockEffect:'opening',fields:[['item','Item','item'],['store','Store','store'],['date','Beginning Balance Date','date'],['quantity','Opening Quantity','number'],['unitCost','Unit Cost','number'],['batchNumber','Batch Number'],['expiryDate','Expiry Date','date']]}
 };
 
@@ -60,10 +67,15 @@ export default function GenericModule({ companyPreferences }){
 }
 
 function ModuleContent({ moduleKey }){
+  if(REPORTS.some(report => report.id === moduleKey)) {
+    return <Suspense fallback={<div className="page-loading" role="status">Loading report...</div>}><ProfessionalReports reportId={moduleKey}/></Suspense>;
+  }
   if(['item','product','service','employee','customer','supplier'].includes(moduleKey)) return <SystemLibrary moduleKey={moduleKey}/>;
   if(moduleKey === 'sales-vouchers') return <SalesVouchers />;
+  if(moduleKey === 'sales-adjustment' || moduleKey === 'sales-return') return <div className="panel misc-disabled-message" role="status"><Construction aria-hidden="true" /><strong>COMING SOON</strong></div>;
   if(['misc-accounting-period', 'misc-store', 'misc-unit-of-measurement'].includes(moduleKey)) return <MiscLibrary moduleKey={moduleKey} />;
   if(moduleKey.startsWith('misc-')) return <div className="panel misc-disabled-message" role="status"><Construction aria-hidden="true" /><strong>COMING SOON</strong></div>;
+  if(VOUCHER_PREFIXES[moduleKey]) return <VoucherOperationModule moduleKey={moduleKey} config={configs[moduleKey]} />;
   const [tick,setTick]=useState(0);
   const data=useMemo(()=>getData(),[tick]);
   const [search,setSearch]=useState('');
@@ -82,7 +94,8 @@ function ModuleContent({ moduleKey }){
   if(moduleKey==='messages'||moduleKey==='notifications') return <SimpleInbox type={moduleKey} onChange={()=>setTick(v=>v+1)}/>;
   if(moduleKey==='backup') return <BackupPanel />;
   if(moduleKey==='report-stocks') return <StocksReport />;
-  if(moduleKey==='report-sales-management') return <SalesMarketingReport />;
+  if(moduleKey==='report-sales-performance' || moduleKey==='report-sales-transactions' || moduleKey==='report-sales-receivables' || moduleKey==='report-sales-management') return <ConsolidatedSalesReports keyName={moduleKey} />;
+  if(['report-inventory','report-purchase','report-financial','report-customer','report-supplier','report-employee','report-business'].includes(moduleKey)) return <ConsolidatedCategoryReports keyName={moduleKey}/>;
   if(moduleKey.startsWith('report-')) return <Reports keyName={moduleKey} />;
 
   const config=configs[moduleKey];
@@ -104,7 +117,7 @@ function ModuleContent({ moduleKey }){
   const numericFields=new Set(config.fields.filter(([, , type])=>type==='number').map(([key])=>key));
   const dateFields=new Set(config.fields.filter(([, , type])=>type==='date').map(([key])=>key));
 
-  const openNew=()=>{const next={...blank}; if(config.transaction) next.reference=generateReferenceNumber(moduleKey.split('-').map(s=>s[0]).join('').toUpperCase()); setEditing(next); setModal(true)};
+  const openNew=()=>{const next={...blank}; if(config.transaction) next.reference=VOUCHER_PREFIXES[moduleKey]?generateVoucherNumber(moduleKey,{data}):generateReferenceNumber(moduleKey.split('-').map(s=>s[0]).join('').toUpperCase()); setEditing(next); setModal(true)};
   const save=e=>{
     e.preventDefault();
     const requiredAction=editing.id?'edit':'create';
@@ -125,8 +138,9 @@ function ModuleContent({ moduleKey }){
       if(passwordError){alert(passwordError.replace(/^Password/, 'Initial password'));return;}
       if(initialPassword!==confirmPassword){alert('Initial password and confirmation do not match.');return;}
     }
-    record.id=existed?record.id:record.reference||generateReferenceNumber(config.title.split(' ')[0].toUpperCase());
+    record.id=existed?record.id:record.reference||(VOUCHER_PREFIXES[moduleKey]?generateVoucherNumber(moduleKey,{data}):generateReferenceNumber(config.title.split(' ')[0].toUpperCase()));
     record.reference=record.reference||record.id;
+    record.companyId=existed?record.companyId:getSession()?.companyId||data.company?.companyId||'NXR-0001';
     record.date=record.date||record.receivingDate||record.issueDate||record.transferDate||record.returnDate||record.adjustmentDate||record.consumptionDate||record.orderDate||new Date().toISOString().slice(0,10);
     if(String(record.status||'').toLowerCase()==='approved'&&String(previousStatus||'').toLowerCase()!=='approved'&&!hasPermission(username,moduleKey,'approve')){alert('You do not have APPROVE permission for this module.');return;}
     if(String(record.status||'').toLowerCase()==='rejected'&&String(previousStatus||'').toLowerCase()!=='rejected'&&!hasPermission(username,moduleKey,'reject')){alert('You do not have REJECT permission for this module.');return;}
@@ -236,59 +250,623 @@ function ModuleContent({ moduleKey }){
   </div>
 }
 
+const lineSettings = {
+  'cash-sales': { quantityKey: 'quantity', quantityLabel: 'Quantity', unitPriceKey: 'unitPrice', discountKey: 'discount', taxKey: 'tax' },
+  'credit-sales': { quantityKey: 'quantity', quantityLabel: 'Quantity', unitPriceKey: 'unitPrice', discountKey: 'discount', taxKey: 'tax' },
+  'sales-adjustment': { quantityKey: 'quantity', quantityLabel: 'Quantity' },
+  'sales-return': { quantityKey: 'quantity', quantityLabel: 'Returned Quantity' },
+  'purchase-order': { quantityKey: 'quantity', quantityLabel: 'Quantity', unitPriceKey: 'unitCost', discountKey: 'discount', taxKey: 'tax' },
+  'goods-receiving': { quantityKey: 'receivedQuantity', quantityLabel: 'Received Quantity', extraFields: [['damagedQuantity', 'Damaged Quantity']] },
+  'store-request': { quantityKey: 'quantity', quantityLabel: 'Requested Quantity' },
+  'store-issue': { quantityKey: 'issuedQuantity', quantityLabel: 'Issued Quantity' },
+  'store-transfer': { quantityKey: 'quantity', quantityLabel: 'Quantity' },
+  'store-return': { quantityKey: 'quantity', quantityLabel: 'Returned Quantity' },
+  'stock-adjustment': { quantityKey: 'physicalQuantity', quantityLabel: 'Physical Quantity', extraFields: [['systemQuantity', 'System Quantity']] },
+  'item-consumption': { quantityKey: 'quantity', quantityLabel: 'Quantity Consumed' }
+};
+
+function localVoucherDate() {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function VoucherOperationModule({ moduleKey, config }) {
+  const [tick, setTick] = useState(0);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [editing, setEditing] = useState(null);
+  const [lines, setLines] = useState([]);
+  const [preview, setPreview] = useState(null);
+  const [message, setMessage] = useState('');
+  const [messageType, setMessageType] = useState('error');
+  const data = useMemo(() => getData(), [tick]);
+  const session = getSession();
+  const username = session?.username;
+  const employee = getLoggedInEmployee(data, session);
+  const canCreate = hasPermission(username, moduleKey, 'create');
+  const canEdit = hasPermission(username, moduleKey, 'edit');
+  const canDelete = hasPermission(username, moduleKey, 'delete');
+  const canPrint = hasPermission(username, moduleKey, 'print');
+  const canExport = hasPermission(username, moduleKey, 'export');
+  const lineConfig = lineSettings[moduleKey];
+  const lineFieldKeys = new Set([
+    'item', lineConfig.quantityKey, lineConfig.unitPriceKey, lineConfig.discountKey, lineConfig.taxKey,
+    ...(lineConfig.extraFields || []).map(([key]) => key)
+  ].filter(Boolean));
+  const headerFields = config.fields.filter(([key]) => !lineFieldKeys.has(key));
+  const partyField = headerFields.find(([key]) => key === 'customer' || key === 'supplier');
+  const paymentMethodField = headerFields.find(([key]) => key === 'paymentMethod');
+  const remarksField = headerFields.find(([key]) => key === 'remarks');
+  const supportsAmountPaid = ['cash-sales', 'credit-sales'].includes(moduleKey);
+  const standardFieldKeys = new Set([
+    partyField?.[0],
+    paymentMethodField?.[0],
+    remarksField?.[0],
+    ...(supportsAmountPaid ? ['amountPaid'] : [])
+  ].filter(Boolean));
+  const additionalHeaderFields = headerFields.filter(([key]) => !standardFieldKeys.has(key));
+  const dueDateField = additionalHeaderFields.find(([key]) => key === 'dueDate');
+  const isSalesOperation = ['cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return'].includes(moduleKey);
+  const items = [
+    ...(data.items || []).map(item => ({ ...item, type: 'Item' })),
+    ...(data.products || []).map(item => ({ ...item, type: 'Product' })),
+    ...(isSalesOperation ? (data.services || []).map(item => ({ ...item, type: 'Service' })) : [])
+  ].filter(item => String(item.state || item.status || 'Active').toLowerCase() !== 'inactive');
+  const records = (data[config.section] || []).filter(record =>
+    (!search || JSON.stringify(record).toLowerCase().includes(search.toLowerCase()))
+    && (!statusFilter || String(record.status || '').toLowerCase() === statusFilter.toLowerCase())
+  );
+  const notify = (text, type = 'error') => { setMessage(text); setMessageType(type); };
+
+  const blankLine = () => ({
+    id: generateReferenceNumber('VLI'),
+    itemKey: '',
+    item: '',
+    uom: '',
+    quantity: 1,
+    [lineConfig.quantityKey]: 1,
+    ...(lineConfig.unitPriceKey ? { [lineConfig.unitPriceKey]: 0 } : {}),
+    ...(lineConfig.discountKey ? { [lineConfig.discountKey]: 0 } : {}),
+    ...(lineConfig.taxKey ? { [lineConfig.taxKey]: 0 } : {}),
+    ...(lineConfig.extraFields || []).reduce((result, [key]) => ({ ...result, [key]: 0 }), {})
+  });
+
+  const startNew = () => {
+    if (!canCreate) { notify(`You do not have Create permission for ${config.title.toLowerCase()}.`); return; }
+    let voucherNumber;
+    try {
+      voucherNumber = generateVoucherNumber(moduleKey, { data });
+    } catch (error) {
+      notify(error.message);
+      return;
+    }
+    const defaults = Object.fromEntries(config.fields.map(([key, , type]) => [
+      key,
+      type === 'date' ? localVoucherDate() : type?.startsWith('select:') ? type.slice(7).split(',')[0] : ''
+    ]));
+    ['employee', 'issuingEmployee', 'authorizedEmployee'].forEach(key => { defaults[key] = employee.name; });
+    defaults.voucherNumber = voucherNumber;
+    defaults.reference = voucherNumber;
+    defaults.date = defaults.date || localVoucherDate();
+    defaults.preparedBy = employee.name;
+    if (supportsAmountPaid) defaults.amountPaid = 0;
+    defaults.status = config.fields.some(([key]) => key === 'status') ? defaults.status : 'Confirmed';
+    setEditing(defaults);
+    setLines([blankLine()]);
+    setPreview(null);
+    setMessage('');
+  };
+
+  const loadForEdit = record => {
+    const existingLines = Array.isArray(record.lines) && record.lines.length
+      ? record.lines
+      : [{
+        ...record,
+        id: record.id || record.reference,
+        quantity: record[lineConfig.quantityKey] ?? record.quantity ?? record.receivedQuantity ?? record.issuedQuantity ?? 1
+      }];
+    setEditing({ ...record, voucherNumber: record.voucherNumber || record.reference });
+    setLines(existingLines.map(line => {
+      const selectedItem = items.find(item => getTradeElementName(item) === (line.item || ''));
+      return {
+        ...blankLine(),
+        ...line,
+        itemKey: line.itemKey || (selectedItem ? getTradeElementKey(selectedItem) : ''),
+        item: line.item || '',
+        uom: line.uom || selectedItem?.uom || selectedItem?.unit || '',
+        quantity: line.quantity ?? line[lineConfig.quantityKey] ?? 1,
+        [lineConfig.quantityKey]: line[lineConfig.quantityKey] ?? line.quantity ?? 1
+      };
+    }));
+    setPreview(null);
+    setMessage('');
+  };
+
+  const updateLine = (id, patch) => setLines(current => current.map(line => line.id === id ? { ...line, ...patch } : line));
+
+  const selectItem = (lineId, item) => {
+    const itemName = item ? getTradeElementName(item) : '';
+    const selectedPrice = moduleKey === 'purchase-order'
+      ? Number(item?.costPrice ?? item?.cost ?? item?.sellingPrice ?? item?.price ?? 0)
+      : Number(item?.sellingPrice ?? item?.price ?? item?.costPrice ?? item?.cost ?? 0);
+    updateLine(lineId, {
+      itemKey: item ? getTradeElementKey(item) : '',
+      item: itemName,
+      uom: item?.uom || item?.unit || '',
+      ...(lineConfig.unitPriceKey ? { [lineConfig.unitPriceKey]: selectedPrice } : {})
+    });
+  };
+
+  const lineTotal = line => {
+    const quantity = Number(line[lineConfig.quantityKey] ?? line.quantity ?? 0);
+    const unitPrice = Number(line[lineConfig.unitPriceKey] || 0);
+    return Math.max(0, quantity * unitPrice - Number(line[lineConfig.discountKey] || 0) + Number(line[lineConfig.taxKey] || 0));
+  };
+  const operationTotals = calculateOperationTotals(moduleKey, lines, lineConfig);
+  const total = operationTotals.total ?? lines.reduce((sum, line) => sum + lineTotal(line), 0);
+  const amountPaid = Math.max(0, Number(editing?.amountPaid || 0));
+  const exchangeAmount = Math.max(0, amountPaid - total);
+  const formatCurrency = amount => Number(amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const readForm = form => Object.fromEntries(new FormData(form).entries());
+
+  const openPreview = form => {
+    const values = readForm(form);
+    const selectedLines = lines.map(line => ({ ...line, quantity: Number(line[lineConfig.quantityKey] ?? line.quantity ?? 0) }));
+    if (!selectedLines.length || selectedLines.some(line => !line.item)) {
+      notify('Choose a trade element for every line before previewing.');
+      return;
+    }
+    setPreview({
+      ...editing,
+      ...values,
+      voucherNumber: editing.voucherNumber,
+      preparedBy: employee.name,
+      lines: selectedLines,
+      previewTotal: total
+    });
+    setMessage('');
+  };
+
+  const save = event => {
+    event.preventDefault();
+    const action = editing.id ? 'edit' : 'create';
+    if (!hasPermission(username, moduleKey, action)) { notify(`You do not have ${action.toUpperCase()} permission for ${config.title.toLowerCase()}.`); return; }
+    const values = readForm(event.currentTarget);
+    const existed = Boolean(editing.id);
+    const previous = existed ? (data[config.section] || []).find(row => row.id === editing.id) : null;
+    const record = {
+      ...editing,
+      ...values,
+      id: editing.id || editing.voucherNumber,
+      voucherNumber: editing.voucherNumber || editing.reference,
+      reference: editing.voucherNumber || editing.reference,
+      preparedBy: employee.name,
+      lines: lines.map(line => ({
+        ...line,
+        quantity: Number(line[lineConfig.quantityKey] ?? line.quantity ?? 0),
+        [lineConfig.quantityKey]: Number(line[lineConfig.quantityKey] ?? line.quantity ?? 0),
+        ...(lineConfig.unitPriceKey ? { [lineConfig.unitPriceKey]: Number(line[lineConfig.unitPriceKey] || 0) } : {}),
+        ...(lineConfig.discountKey ? { [lineConfig.discountKey]: Number(line[lineConfig.discountKey] || 0) } : {}),
+        ...(lineConfig.taxKey ? { [lineConfig.taxKey]: Number(line[lineConfig.taxKey] || 0) } : {}),
+        uom: line.uom || unitForItem(data, line.item)
+      }))
+    };
+    const firstLine = record.lines[0] || {};
+    record.item = firstLine.item || '';
+    record.uom = firstLine.uom || '';
+    record[lineConfig.quantityKey] = firstLine[lineConfig.quantityKey] ?? firstLine.quantity ?? '';
+    if (lineConfig.unitPriceKey) record[lineConfig.unitPriceKey] = firstLine[lineConfig.unitPriceKey];
+    if (lineConfig.discountKey) record[lineConfig.discountKey] = firstLine[lineConfig.discountKey];
+    if (lineConfig.taxKey) record[lineConfig.taxKey] = firstLine[lineConfig.taxKey];
+    (lineConfig.extraFields || []).forEach(([key]) => { record[key] = firstLine[key] ?? 0; });
+    record.date = record.date || record.receivingDate || record.issueDate || record.transferDate
+      || record.returnDate || record.adjustmentDate || record.consumptionDate || record.orderDate || localVoucherDate();
+
+    if (!record.lines.length) { notify('Add at least one trade element.'); return; }
+    for (const [key, label] of config.fields.filter(([, , type]) => type === 'store')) {
+      const activeStoreNames = (data.stores || [])
+        .filter(store => String(store.status || 'Active').toLowerCase() !== 'inactive')
+        .map(store => store.name || store.code || store.id);
+      if (!record[key] || (!activeStoreNames.includes(record[key]) && previous?.[key] !== record[key])) {
+        notify(`Select an active store for ${label.toLowerCase()}.`);
+        return;
+      }
+    }
+    if (config.stockEffect === 'transfer' && record.sourceStore === record.destinationStore) {
+      notify('Choose different source and destination stores.');
+      return;
+    }
+    for (const line of record.lines) {
+      const registeredItem = items.some(item => (item.name || item.fullName || item.code) === line.item);
+      if (!registeredItem) { notify('Choose an active trade element for every line.'); return; }
+      const quantity = Number(line[lineConfig.quantityKey] ?? line.quantity);
+      if (!Number.isFinite(quantity) || (moduleKey === 'stock-adjustment' ? quantity < 0 : quantity <= 0)) {
+        notify(`${lineConfig.quantityLabel} must be ${moduleKey === 'stock-adjustment' ? 'zero or greater' : 'greater than zero'}.`);
+        return;
+      }
+      if (moduleKey === 'goods-receiving' && Number(line.damagedQuantity || 0) > quantity) {
+        notify('Damaged quantity cannot exceed the received quantity.');
+        return;
+      }
+      if (lineConfig.unitPriceKey && (!Number.isFinite(Number(line[lineConfig.unitPriceKey])) || Number(line[lineConfig.unitPriceKey]) < 0)) {
+        notify('Unit prices must be zero or greater.');
+        return;
+      }
+    }
+    if (supportsAmountPaid && (!Number.isFinite(amountPaid) || amountPaid < 0)) {
+      notify('Amount Paid must be zero or greater.');
+      return;
+    }
+    if (String(record.status || '').toLowerCase() === 'approved'
+      && String(previous?.status || '').toLowerCase() !== 'approved'
+      && !hasPermission(username, moduleKey, 'approve')) {
+      notify('You do not have APPROVE permission for this module.');
+      return;
+    }
+    if (String(record.status || '').toLowerCase() === 'rejected'
+      && String(previous?.status || '').toLowerCase() !== 'rejected'
+      && !hasPermission(username, moduleKey, 'reject')) {
+      notify('You do not have REJECT permission for this module.');
+      return;
+    }
+
+    if (!existed) {
+      const stockStore = config.stockEffect === 'transfer'
+        ? record.sourceStore
+        : record.store || record.issuingStore || record.sourceStore || 'Main Store';
+      if (['issue', 'consume', 'sale', 'transfer'].includes(config.stockEffect)) {
+        const requiredByItem = new Map();
+        record.lines.forEach(line => {
+          const quantity = Number(line.quantity || 0);
+          requiredByItem.set(line.item, (requiredByItem.get(line.item) || 0) + quantity);
+        });
+        for (const [item, quantity] of requiredByItem) {
+          if (getStockBalance(item, stockStore) < quantity) {
+            notify(`Insufficient stock for ${item} at ${stockStore}. Transaction was not posted.`);
+            return;
+          }
+        }
+      }
+    }
+
+    const rawTotal = record.lines.reduce((sum, line) => sum + lineTotal(line), 0);
+    record.subtotal = record.lines.reduce((sum, line) =>
+      sum + Number(line.quantity || 0) * Number(line[lineConfig.unitPriceKey] || 0) - Number(line[lineConfig.discountKey] || 0), 0);
+    record.grandTotal = rawTotal;
+    if (supportsAmountPaid) {
+      record.amountPaid = Math.max(0, Number(record.amountPaid || 0));
+      record.exchangeAmount = Math.max(0, record.amountPaid - rawTotal);
+    }
+    if (moduleKey === 'cash-sales') record.change = Math.max(0, Number(record.amountPaid || 0) - rawTotal);
+    if (moduleKey === 'credit-sales') {
+      record.outstandingBalance = Math.max(0, rawTotal - Number(record.amountPaid || 0));
+      record.creditStatus = record.outstandingBalance <= 0 ? 'Paid' : 'Outstanding';
+    }
+    if (config.stockEffect === 'adjust') {
+      record.difference = record.status === 'Approved'
+        ? record.lines.reduce((sum, line) => sum + Number(line.physicalQuantity ?? line.quantity ?? 0) - Number(line.systemQuantity ?? 0), 0)
+        : 0;
+    }
+    record.status = record.status || 'Confirmed';
+
+    if (!existed && config.stockEffect && (config.stockEffect !== 'adjust' || record.status === 'Approved')) {
+      applyStockEffect(record, config.stockEffect);
+    }
+    if (moduleKey === 'sales-return' && record.status === 'Accepted' && previous?.status !== 'Accepted') {
+      applyStockEffect(record, 'return');
+    }
+    updateData(config.section, current => {
+      const list = current || [];
+      return existed ? list.map(row => row.id === record.id ? record : row) : [record, ...list];
+    });
+    logActivity(`${existed ? 'Updated' : 'Created'} ${config.title} record`, config.title, existed ? 'Update' : 'Create', record.voucherNumber);
+    setEditing(null);
+    setLines([]);
+    setPreview(null);
+    setMessage('');
+    setTick(version => version + 1);
+  };
+
+  const remove = record => {
+    if (!canDelete) { notify(`You do not have Delete permission for ${config.title.toLowerCase()}.`); return; }
+    if (!window.confirm(`Delete this ${config.title.toLowerCase()} record?`)) return;
+    if (config.stockEffect && !record._stockReversed && (moduleKey !== 'stock-adjustment' || record.status === 'Approved')) {
+      reverseStockEffect(record, config.stockEffect);
+    }
+    if (moduleKey === 'sales-return' && record.status === 'Accepted') reverseStockEffect(record, 'return');
+    deleteData(config.section, record.id);
+    logActivity(`Deleted ${config.title} record`, config.title, 'Delete', record.voucherNumber || record.reference);
+    setTick(version => version + 1);
+  };
+
+  const exportExcel = async () => {
+    let XLSX;
+    try { XLSX = await import('xlsx'); }
+    catch (error) { console.error('Excel export module failed to load.', error); notify('Excel export could not be loaded. Please try again.'); return; }
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(records), config.title);
+    XLSX.writeFile(workbook, `${config.title}.xlsx`);
+  };
+
+  const exportPdf = async () => {
+    let jsPDF;
+    let autoTable;
+    try { [{ default: jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]); }
+    catch (error) { console.error('PDF export modules failed to load.', error); notify('PDF export could not be loaded. Please try again.'); return; }
+    const doc = new jsPDF();
+    doc.text(`NEXORA - ${config.title}`, 14, 16);
+    autoTable(doc, { head: [['Voucher Number', 'Date', 'Trade Elements', 'Status']], body: records.map(row => [
+      row.voucherNumber || row.reference, row.date, (row.lines || []).map(line => line.item).join(', '), row.status
+    ]), startY: 22 });
+    doc.save(`${config.title}.pdf`);
+  };
+
+  const lineColumns = [
+    { key: 'item', label: 'Trade Element' },
+    { key: 'uom', label: 'UOM' },
+    { key: lineConfig.quantityKey, label: lineConfig.quantityLabel },
+    ...(lineConfig.extraFields || []).map(([key, label]) => ({ key, label })),
+    ...(lineConfig.unitPriceKey ? [{ key: lineConfig.unitPriceKey, label: lineConfig.unitPriceKey === 'unitCost' ? 'Unit Cost' : 'Unit Price' }] : []),
+    ...(lineConfig.discountKey ? [{ key: lineConfig.discountKey, label: 'Discount' }] : []),
+    ...(lineConfig.taxKey ? [{ key: lineConfig.taxKey, label: 'Tax' }] : []),
+    ...(lineConfig.unitPriceKey ? [{ key: 'lineTotal', label: 'Line Total' }] : []),
+    { key: 'actions', label: 'Actions' }
+  ];
+
+  return <div className={`sales-vouchers business-voucher-module${editing ? ' is-preparing' : ''}`}>
+    <div className="page-heading">
+      <div><p>{moduleKey.startsWith('sales') || moduleKey.includes('sales') ? 'Sales' : 'Inventory'}</p><h1>{config.title}</h1></div>
+      {!editing && <div className="button-row">
+        <button disabled={!canExport} onClick={exportPdf}>PDF</button>
+        <button disabled={!canExport} onClick={exportExcel}>Excel</button>
+        <button disabled={!canPrint} onClick={() => window.print()}>Print</button>
+        <button className="primary" disabled={!canCreate} onClick={startNew}>+ New</button>
+      </div>}
+    </div>
+    {message && <div className={`sales-voucher-message ${messageType}`} role={messageType === 'error' ? 'alert' : 'status'}>{message}</div>}
+    {!editing && <section className="panel">
+      <div className="filter-bar sales-voucher-filter">
+        <input placeholder={`Search ${config.title.toLowerCase()}...`} value={search} onChange={event => setSearch(event.target.value)} />
+        <select value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
+          <option value="">All statuses</option>
+          {['Pending', 'In Progress', 'Completed', 'Confirmed', 'Approved', 'Rejected', 'Accepted', 'Outstanding', 'Paid', 'Cancelled'].map(status => <option key={status}>{status}</option>)}
+        </select>
+        <button type="button" onClick={() => { setSearch(''); setStatusFilter(''); }}>Clear Filter</button>
+      </div>
+      <div className="table-wrap">
+        <table className="sales-voucher-list">
+          <thead><tr><th>Voucher Number</th><th>Date</th><th>Trade Elements</th><th>Prepared By</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>{records.map(record => <tr key={record.id || record.voucherNumber}>
+            <td>{record.voucherNumber || record.reference}</td>
+            <td>{record.date || '—'}</td>
+            <td>{(record.lines || (record.item ? [{ item: record.item }] : [])).map(line => line.item).filter(Boolean).join(', ') || '—'}</td>
+            <td>{record.preparedBy || '—'}</td>
+            <td>{record.status || '—'}</td>
+            <td className="sales-voucher-row-actions">
+              <button type="button" onClick={() => setPreview({
+                ...record,
+                voucherNumber: record.voucherNumber || record.reference,
+                lines: record.lines || (record.item ? [{ ...record, quantity: record[lineConfig.quantityKey] ?? record.quantity }] : []),
+                previewTotal: record.grandTotal
+              })}>Preview</button>
+              <button type="button" disabled={!canEdit} onClick={() => loadForEdit(record)}>Edit</button>
+              <button type="button" className="danger" disabled={!canDelete} onClick={() => remove(record)}>Delete</button>
+            </td>
+          </tr>)}</tbody>
+        </table>
+        {!records.length && <div className="empty">No records found.</div>}
+      </div>
+    </section>}
+    {editing && <form className="panel sales-voucher-editor business-voucher-editor" onSubmit={save}>
+        <div className="sales-voucher-editor-toolbar">
+          <button type="button" onClick={() => { setEditing(null); setLines([]); }} aria-label="Close voucher editor">×</button>
+        </div>
+        <div className={`form-grid sales-voucher-header transaction-header-grid${moduleKey === 'cash-sales' ? ' cash-sales-voucher-header' : ''}`}>
+          <label>Voucher Number<input value={editing.voucherNumber || ''} readOnly /></label>
+          <label>Voucher Date<input name="date" type="date" defaultValue={editing.date || localVoucherDate()} required /></label>
+          {[partyField, paymentMethodField].filter(Boolean).map(([key, label, type]) => <Field
+            key={key}
+            name={key}
+            label={label}
+            type={type}
+            value={editing[key] || ''}
+            data={data}
+          />)}
+          {remarksField
+            ? <Field key={remarksField[0]} name={remarksField[0]} label={remarksField[1]} type="text" value={editing[remarksField[0]] || ''} data={data} className="remarks-header" />
+            : <label className="remarks-header">Remarks<input name="remarks" type="text" defaultValue={editing.remarks || ''} /></label>}
+          {dueDateField && <Field
+            key={dueDateField[0]}
+            name={dueDateField[0]}
+            label={dueDateField[1]}
+            type={dueDateField[2]}
+            value={editing[dueDateField[0]] || ''}
+            data={data}
+            className="due-date-header"
+          />}
+          {additionalHeaderFields.filter(([key]) => key !== 'dueDate').map(([key, label, type]) => <Field
+            key={key}
+            name={key}
+            label={label}
+            type={type}
+            value={editing[key] || ''}
+            data={data}
+          />)}
+        </div>
+        <TradeElements disabled={editing.id ? !canEdit : !canCreate} onAddLine={() => setLines(current => [...current, blankLine()])}>
+          <div className="table-wrap sales-voucher-lines-wrap">
+            <table className="sales-voucher-lines operation-voucher-lines">
+              <thead><tr>{lineColumns.map(column => <th key={column.key}>{column.label}</th>)}</tr></thead>
+              <tbody>{lines.map(line => <tr key={line.id}>
+                <td><TradeElementSelector
+                  items={items}
+                  value={line.itemKey || ''}
+                  ariaLabel="Trade Element"
+                  onSelect={item => selectItem(line.id, item)}
+                /></td>
+                <td>{line.uom || '—'}</td>
+                <td><input aria-label={lineConfig.quantityLabel} type="number" min={moduleKey === 'stock-adjustment' ? '0' : '0.001'} step="any"
+                  value={line[lineConfig.quantityKey] ?? line.quantity ?? 1}
+                  onChange={event => updateLine(line.id, { quantity: event.target.value, [lineConfig.quantityKey]: event.target.value })} required /></td>
+                {(lineConfig.extraFields || []).map(([key, label]) => <td key={key}><input aria-label={label} type="number" min="0" step="any" value={line[key] ?? 0}
+                  onChange={event => updateLine(line.id, { [key]: event.target.value })} /></td>)}
+                {lineConfig.unitPriceKey && <td><input aria-label={lineConfig.unitPriceKey === 'unitCost' ? 'Unit cost' : 'Unit price'} type="number" min="0" step="any"
+                  value={line[lineConfig.unitPriceKey] ?? 0} onChange={event => updateLine(line.id, { [lineConfig.unitPriceKey]: event.target.value })} /></td>}
+                {lineConfig.discountKey && <td><input aria-label="Discount" type="number" min="0" step="any" value={line[lineConfig.discountKey] ?? 0}
+                  onChange={event => updateLine(line.id, { [lineConfig.discountKey]: event.target.value })} /></td>}
+                {lineConfig.taxKey && <td><input aria-label="Tax" type="number" min="0" step="any" value={line[lineConfig.taxKey] ?? 0}
+                  onChange={event => updateLine(line.id, { [lineConfig.taxKey]: event.target.value })} /></td>}
+                {lineConfig.unitPriceKey && <td className="numeric-cell">{formatCurrency(lineTotal(line))}</td>}
+                <td><button className="sales-voucher-remove-line" type="button" disabled={editing.id ? !canEdit : !canCreate}
+                  onClick={() => setLines(current => current.filter(row => row.id !== line.id))} aria-label="Remove trade element line">×</button></td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+        </TradeElements>
+        <div className="sales-voucher-footer">
+          <div className="sales-voucher-actions">
+            <button type="button" onClick={event => openPreview(event.currentTarget.form)}>See Preview</button>
+            <button type="button" onClick={() => setEditing(null)}>Cancel</button>
+            <button className="primary" disabled={editing.id ? !canEdit : !canCreate}>Save</button>
+          </div>
+          {lineConfig.unitPriceKey ? <dl className="sales-voucher-totals">
+            <div><dt>Subtotal</dt><dd>{formatCurrency(operationTotals.subtotal)}</dd></div>
+            {lineConfig.discountKey && <div><dt>Discount</dt><dd>{formatCurrency(operationTotals.discount)}</dd></div>}
+            {lineConfig.taxKey && <div><dt>Tax</dt><dd>{formatCurrency(operationTotals.tax)}</dd></div>}
+            <div className="total"><dt>Total</dt><dd>{formatCurrency(operationTotals.total)}</dd></div>
+            {supportsAmountPaid && <>
+              <div className="amount-paid-row"><dt>Amount Paid</dt><dd><input
+                aria-label="Amount Paid"
+                type="number"
+                min="0"
+                step="any"
+                value={editing.amountPaid ?? 0}
+                onChange={event => setEditing(current => ({ ...current, amountPaid: Math.max(0, Number(event.target.value || 0)) }))}
+              /></dd></div>
+              <div className="exchange-amount-row"><dt>Exchange Amount</dt><dd>{formatCurrency(exchangeAmount)}</dd></div>
+            </>}
+          </dl> : operationTotals.quantity != null && <dl className="sales-voucher-totals">
+            <div><dt>{moduleKey === 'stock-adjustment' ? 'Difference' : 'Total Quantity'}</dt><dd>{moduleKey === 'stock-adjustment' ? operationTotals.difference : operationTotals.quantity}</dd></div>
+          </dl>}
+        </div>
+      </form>}
+    {preview && <VoucherPreview
+      title={config.title}
+      voucherNumber={preview.voucherNumber || preview.reference}
+      companyName={data.company?.name}
+      company={data.company}
+      preparedBy={preview.preparedBy || employee.name}
+      partyLabel={partyField?.[1]}
+      partyName={partyField ? preview[partyField[0]] : ''}
+      fields={[
+        ...config.fields.filter(([key]) => !lineFieldKeys.has(key)).map(([key, label]) => ({ label, value: preview[key] })),
+        ...(!remarksField ? [{ label: 'Remarks', value: preview.remarks }] : []),
+        { label: 'Voucher Date', value: preview.date }
+      ]}
+      columns={[
+        { key: 'item', label: 'Trade Element' },
+        { key: 'uom', label: 'UOM' },
+        { key: lineConfig.quantityKey, label: lineConfig.quantityLabel },
+        ...(lineConfig.extraFields || []).map(([key, label]) => ({ key, label })),
+        ...(lineConfig.unitPriceKey ? [{ key: lineConfig.unitPriceKey, label: lineConfig.unitPriceKey === 'unitCost' ? 'Unit Cost' : 'Unit Price' }] : []),
+        ...(lineConfig.discountKey ? [{ key: lineConfig.discountKey, label: 'Discount' }] : []),
+        ...(lineConfig.taxKey ? [{ key: lineConfig.taxKey, label: 'Tax' }] : []),
+        ...(lineConfig.unitPriceKey ? [{ key: 'lineTotal', label: 'Line Total', render: line => formatCurrency(lineTotal(line)) }] : [])
+      ]}
+      lines={preview.lines || []}
+      total={preview.previewTotal ?? preview.grandTotal}
+      landscape={lineColumns.length > 7}
+      summary={[
+        ...(lineConfig.unitPriceKey ? [
+          { label: 'Subtotal', value: formatCurrency(preview.subtotal ?? preview.previewTotal ?? preview.grandTotal ?? 0) },
+          ...(lineConfig.discountKey ? [{ label: 'Discount', value: formatCurrency(preview.lines?.reduce((sum, line) => sum + Number(line[lineConfig.discountKey] || 0), 0) || 0) }] : []),
+          ...(lineConfig.taxKey ? [{ label: 'Tax', value: formatCurrency(preview.lines?.reduce((sum, line) => sum + Number(line[lineConfig.taxKey] || 0), 0) || 0) }] : []),
+          { label: 'Total', value: formatCurrency(preview.previewTotal ?? preview.grandTotal ?? 0), emphasized: true },
+          ...(supportsAmountPaid ? [
+            { label: 'Amount Paid', value: formatCurrency(preview.amountPaid ?? 0) },
+            { label: 'Exchange Amount', value: formatCurrency(preview.exchangeAmount ?? Math.max(0, Number(preview.amountPaid ?? 0) - Number(preview.previewTotal ?? preview.grandTotal ?? 0))), emphasized: true }
+          ] : [])
+        ] : [
+          { label: moduleKey === 'stock-adjustment' ? 'Difference' : 'Total Quantity', value: moduleKey === 'stock-adjustment'
+            ? String(preview.lines?.reduce((sum, line) => sum + Number(line.physicalQuantity ?? 0) - Number(line.systemQuantity ?? 0), 0) || 0)
+            : String(preview.lines?.reduce((sum, line) => sum + Number(line[lineConfig.quantityKey] ?? line.quantity ?? 0), 0) || 0),
+            emphasized: true }
+        ])
+      ]}
+      formatCurrency={formatCurrency}
+      onClose={() => setPreview(null)}
+      canPrint={canPrint}
+    />}
+  </div>;
+}
+
 function reverseStockEffect(record,effect){
   if(!effect)return;
   const data=getData();
-  const item=record.item||record.name;
-  const q=Number(record.quantity||record.receivedQuantity||record.issuedQuantity||0);
-  const adjust=(store,delta)=>{
+  const adjust=(item,store,delta)=>{
     const list=data.stockBalances||[];
     const index=list.findIndex(row=>row.item===item&&row.store===store);
     if(index>=0) list[index]={...list[index],quantity:Number(list[index].quantity||0)+delta};
     else list.push({id:generateReferenceNumber('BAL'),item,store,quantity:delta});
   };
-  const store=record.store||record.issuingStore||record.sourceStore||'Main Store';
-  if(effect==='receive'||effect==='opening') adjust(store,-(q-Number(record.damagedQuantity||0)));
-  if(effect==='issue'||effect==='consume'||effect==='sale') adjust(store,q);
-  if(effect==='return') adjust(store,-q);
-  if(effect==='transfer'){adjust(record.sourceStore,q);adjust(record.destinationStore,-q);}
-  if(effect==='adjust') adjust(store,-(Number(record.physicalQuantity||0)-Number(record.systemQuantity||0)));
-  const reversedBalance=(data.stockBalances||[]).find(row=>row.item===item&&row.store===store)?.quantity||0;
-  data.stockMovements=[{id:generateReferenceNumber('MOV'),date:new Date().toISOString().slice(0,10),reference:record.reference||record.id,item,uom:record.uom||unitForItem(data,item),store,description:`Reversal: ${effect}`,received:0,issued:0,balance:reversedBalance},...(data.stockMovements||[])];
+  const lines=record.lines?.length?record.lines:[record];
+  const movements=[];
+  lines.forEach(line=>{
+    const item=line.item||record.item||record.name;
+    const q=Number(line.quantity||line.receivedQuantity||line.issuedQuantity||record.quantity||record.receivedQuantity||record.issuedQuantity||0);
+    const store=record.store||record.issuingStore||record.sourceStore||'Main Store';
+    if(effect==='receive'||effect==='opening') adjust(item,store,-(q-Number(line.damagedQuantity??record.damagedQuantity??0)));
+    if(effect==='issue'||effect==='consume'||effect==='sale') adjust(item,store,q);
+    if(effect==='return') adjust(item,store,-q);
+    if(effect==='transfer'){adjust(item,record.sourceStore,q);adjust(item,record.destinationStore,-q);}
+    if(effect==='adjust') adjust(item,store,-(Number(line.physicalQuantity??record.physicalQuantity??q)-Number(line.systemQuantity??record.systemQuantity??0)));
+    const reversedBalance=(data.stockBalances||[]).find(row=>row.item===item&&row.store===store)?.quantity||0;
+    movements.push({id:generateReferenceNumber('MOV'),date:new Date().toISOString().slice(0,10),reference:record.reference||record.id,item,uom:line.uom||record.uom||unitForItem(data,item),store,description:`Reversal: ${effect}`,received:0,issued:0,balance:reversedBalance});
+  });
+  data.stockMovements=[...movements,...(data.stockMovements||[])];
   saveData(data);
 }
 
 function applyStockEffect(record,effect){
   if(!effect)return;
   const data=getData();
-  const item=record.item||record.name;
-  const q=Number(record.quantity||record.receivedQuantity||record.issuedQuantity||0);
-  let store=record.store||record.issuingStore||record.sourceStore||'Main Store';
-  const accepted=effect==='receive'?q-Number(record.damagedQuantity||0):q;
   let bal=data.stockBalances||[];
-  const set=(storeName,delta)=>{
+  const set=(item,storeName,delta)=>{
     const idx=bal.findIndex(b=>b.item===item&&b.store===storeName);
     if(idx>=0)bal[idx]={...bal[idx],quantity:Number(bal[idx].quantity||0)+delta};
     else bal.push({id:generateReferenceNumber('BAL'),item,store:storeName,quantity:delta});
   };
-  if(effect==='receive'||effect==='opening')set(store,accepted);
-  if(effect==='issue'||effect==='consume')set(store,-q);
-  if(effect==='return')set(store,q);
-  if(effect==='sale')set(store,-q);
-  if(effect==='transfer'){set(record.sourceStore,-q);set(record.destinationStore,q);}
-  if(effect==='adjust')set(store,Number(record.physicalQuantity||0)-Number(record.systemQuantity||0));
+  const lines=record.lines?.length?record.lines:[record];
+  const movements=[];
+  lines.forEach(line=>{
+    const item=line.item||record.item||record.name;
+    const q=Number(line.quantity||line.receivedQuantity||line.issuedQuantity||record.quantity||record.receivedQuantity||record.issuedQuantity||0);
+    const store=record.store||record.issuingStore||record.sourceStore||'Main Store';
+    const accepted=effect==='receive'?q-Number(line.damagedQuantity??record.damagedQuantity??0):q;
+    if(effect==='receive'||effect==='opening')set(item,store,accepted);
+    if(effect==='issue'||effect==='consume')set(item,store,-q);
+    if(effect==='return')set(item,store,q);
+    if(effect==='sale')set(item,store,-q);
+    if(effect==='transfer'){set(item,record.sourceStore,-q);set(item,record.destinationStore,q);}
+    if(effect==='adjust')set(item,store,Number(line.physicalQuantity??record.physicalQuantity??q)-Number(line.systemQuantity??record.systemQuantity??0));
+    movements.push({id:generateReferenceNumber('MOV'),date:record.date||new Date().toISOString().slice(0,10),reference:record.reference||record.id,item,uom:line.uom||record.uom||unitForItem(data,item),store,description:effect,received:accepted>0&&['receive','opening','return','transfer'].includes(effect)?accepted:0,issued:effect==='issue'||effect==='consume'||effect==='sale'?q:0,balance:0});
+  });
+  movements.forEach(movement=>{
+    movement.balance=bal.find(balance=>balance.item===movement.item&&balance.store===movement.store)?.quantity||0;
+  });
   data.stockBalances=bal;
-  data.stockMovements=[{id:generateReferenceNumber('MOV'),date:new Date().toISOString().slice(0,10),reference:record.reference||record.id,item,uom:record.uom||unitForItem(data,item),store,description:effect,received:accepted>0&&['receive','opening','return','transfer'].includes(effect)?accepted:0,issued:effect==='issue'||effect==='consume'||effect==='sale'?q:0,balance:bal.find(b=>b.item===item&&b.store===store)?.quantity||0},...(data.stockMovements||[])];
+  data.stockMovements=[...movements,...(data.stockMovements||[])];
   saveData(data);
 }
 
-function Field({name,label,type='',value,data}){
-  if(type?.startsWith('select:')) return <label>{label}<select name={name} defaultValue={value}>{type.slice(7).split(',').map(v=><option key={v}>{v}</option>)}</select></label>;
+function Field({name,label,type='',value,data,className='' }){
+  if(type==='payment-method') return <label className={className}>{label}<select name={name} defaultValue={value || 'Cash'}>{ETHIOPIAN_PAYMENT_METHODS.map(method=><option key={method}>{method}</option>)}</select></label>;
+  if(type?.startsWith('select:')) return <label className={className}>{label}<select name={name} defaultValue={value}>{type.slice(7).split(',').map(v=><option key={v}>{v}</option>)}</select></label>;
   if(type==='store'){
     const activeStores=(data.stores||[]).filter(store=>String(store.status||'Active').toLowerCase()!=='inactive');
     const options=activeStores.map(store=>store.name||store.code||store.id).filter(Boolean);
     if(value&&!options.includes(value)) options.unshift(value);
-    return <label>{label}<select name={name} defaultValue={value}><option value="">Select active store...</option>{options.map(option=><option key={option}>{option}</option>)}</select></label>;
+    return <label className={className}>{label}<select name={name} defaultValue={value}><option value="">Select active store...</option>{options.map(option=><option key={option}>{option}</option>)}</select></label>;
   }
   if(type==='item'||type==='customer'||type==='supplier'||type==='employee'){
     const section=type==='item'?['items','products']:type==='customer'?['customers']:type==='supplier'?['suppliers']:['employees'];
@@ -304,9 +882,9 @@ function Field({name,label,type='',value,data}){
       return String(unit?.status || 'Active').toLowerCase() !== 'inactive'
         || (option.name || option.fullName || option.code) === value;
     });
-    return <label>{label}<select name={name} defaultValue={value}><option value="">Select...</option>{options.map((o,i)=><option key={o.id||i} value={o.name||o.fullName||o.code}>{o.name||o.fullName||o.code}</option>)}</select></label>;
+    return <label className={className}>{label}<select name={name} defaultValue={value}><option value="">Select...</option>{options.map((o,i)=><option key={o.id||i} value={o.name||o.fullName||o.code}>{o.name||o.fullName||o.code}</option>)}</select></label>;
   }
-  return <label>{label}<input name={name} type={type||'text'} defaultValue={value}/></label>;
+  return <label className={className}>{label}<input name={name} type={type||'text'} defaultValue={value}/></label>;
 }
 
 function SimpleInbox({type,onChange}) {
@@ -458,35 +1036,609 @@ function StocksReport(){
 }
 
 const salesReportTabs = [
-  ['Sales Voucher Report', 'report-sales-vouchers'],
-  ['Cash Sales Report', 'report-cash-sales'],
-  ['Credit Sales Report', 'report-credit-sales'],
+  ['Sales Dashboard', 'report-sales-dashboard'],
+  ['Consolidated Sales Report', 'report-consolidated-sales'],
   ['Daily Sales Report', 'report-daily-sales'],
   ['Monthly Sales Report', 'report-monthly-sales'],
   ['Annual Sales Report', 'report-annual-sales'],
-  ['Sales Adjustment Report', 'report-sales-adjustment'],
-  ['Sales Return Report', 'report-sales-return'],
   ['Customer Sales Report', 'report-customer-sales'],
   ['Product Sales Report', 'report-product-sales'],
   ['Sales Performance Report', 'report-sales-performance']
 ];
 
-function SalesMarketingReport(){
-  const [activeReport,setActiveReport]=useState(salesReportTabs[0][1]);
-  return <div>
-    <div className="page-heading"><div><p>Sales Reports</p><h1>Sales Management System Report</h1></div></div>
-    <div className="sales-report-layout">
-      <nav className="sales-report-list" aria-label="Sales reports">
-        <h2>Reports</h2>
-        {salesReportTabs.map(([label,key],index)=><button key={key} className={activeReport===key?'active':''} onClick={()=>setActiveReport(key)}><span>{String(index+1).padStart(2,'0')}</span><b>{label}</b><em>›</em></button>)}
-      </nav>
-      <div className="sales-report-content"><Reports key={activeReport} keyName={activeReport}/></div>
+const salesTransactionTabs = [
+  ['All Transactions', 'report-sales-vouchers'],
+  ['Cash Sales', 'report-cash-sales'],
+  ['Credit Sales', 'report-credit-sales'],
+  ['Sales Adjustments', 'report-sales-adjustment'],
+  ['Sales Returns', 'report-sales-return']
+];
+
+function SalesReportView({ keyName }) {
+  const data = useMemo(() => getData(), [keyName]);
+  const [previewOpen,setPreviewOpen]=useState(false);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [period, setPeriod] = useState('all');
+  const [salesType, setSalesType] = useState(
+    keyName === 'report-cash-sales' ? 'Cash' : keyName === 'report-credit-sales' ? 'Credit' : 'All'
+  );
+  const [customerFilter, setCustomerFilter] = useState('');
+  const [businessFilter, setBusinessFilter] = useState('');
+  const [productFilter, setProductFilter] = useState('');
+  const [voucherFilter, setVoucherFilter] = useState('');
+  const [paymentFilter, setPaymentFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [sortKey, setSortKey] = useState('date');
+  const [sortDir, setSortDir] = useState('desc');
+  const [page, setPage] = useState(1);
+
+  const baseCurrency = (data.miscLibraries?.currencies || []).find(currency => currency.isBaseCurrency && currency.status !== 'Inactive')
+    || (data.miscLibraries?.currencies || [])[0];
+  const formatCurrency = value => {
+    const formatted = Number(value || 0).toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    });
+    if (baseCurrency?.symbol) return `${baseCurrency.symbol}${baseCurrency.symbol.length === 1 ? ' ' : ' '}${formatted}`;
+    return baseCurrency?.code ? `${baseCurrency.code} ${formatted}` : formatted;
+  };
+
+  const normalizeTransactions = () => {
+    const normalize = (row, type) => {
+      const lines = Array.isArray(row.lines) && row.lines.length
+        ? row.lines
+        : [{ item: row.item || '—', uom: row.uom || '', quantity: row.quantity, unitPrice: row.unitPrice, discount: row.discount, tax: row.tax }];
+      const total = Number(row.grandTotal ?? row.totalAmount ?? row.previewTotal ?? 0);
+      const paid = type === 'Credit'
+        ? Number(row.amountPaid ?? 0)
+        : Number(row.amountPaid ?? total);
+      return lines.map((line, index) => ({
+        id: `${row.id || row.reference || row.voucherNumber || 'sale'}-${index}`,
+        voucherNumber: row.voucherNumber || row.reference || row.id || '—',
+        date: row.date || row.salesDate || '',
+        dueDate: row.dueDate || '',
+        salesType: type,
+        business: row.business || row.branch || data.company?.branch || 'Main Business',
+        customer: row.customer || 'Walk-in',
+        paymentMethod: row.paymentMethod || (type === 'Cash' ? 'Cash' : 'Credit'),
+        item: line.item || line.itemName || '—',
+        quantity: Number(line.quantity ?? 0),
+        uom: line.uom || '',
+        unitPrice: Number(line.unitPrice ?? line.unitCost ?? 0),
+        discount: Number(line.discount ?? 0),
+        tax: Number(line.tax ?? line.taxAmount ?? 0),
+        total: index === 0 ? total : 0,
+        amountPaid: index === 0 ? paid : 0,
+        outstanding: type === 'Credit' ? Math.max(0, total - paid) : 0,
+        status: row.status || (type === 'Credit' ? (Math.max(0, total - paid) > 0 ? 'Outstanding' : 'Paid') : 'Confirmed')
+      }));
+    };
+    const salesTransactions = [
+      ...(data.sales || []).map(row => normalize(row, 'Cash')).flat(),
+      ...(data.creditSales || []).map(row => normalize(row, 'Credit')).flat()
+    ];
+    const adjustmentTransactions = (data.salesAdjustments || []).map((row, index) => ({
+      id: `adjustment-${row.id || row.salesReference || index}`,
+      voucherNumber: row.salesReference || row.reference || row.id || `ADJ-${index + 1}`,
+      date: row.adjustmentDate || row.date || '',
+      dueDate: '',
+      salesType: 'All',
+      business: row.business || row.branch || data.company?.branch || 'Main Business',
+      customer: row.customer || '—',
+      paymentMethod: row.paymentMethod || 'Adjustment',
+      item: row.item || '—',
+      quantity: Number(row.quantity ?? 0),
+      uom: '',
+      unitPrice: 0,
+      discount: 0,
+      tax: 0,
+      total: Number(row.previousAmount ?? 0),
+      grossSales: Number(row.previousAmount ?? 0),
+      salesReturn: 0,
+      salesAdjustment: Number(row.adjustedAmount ?? 0),
+      netSales: Number(row.adjustedAmount ?? 0),
+      amountPaid: 0,
+      outstanding: 0,
+      status: row.status || 'Pending'
+    }));
+    const returnTransactions = (data.salesReturns || []).map((row, index) => ({
+      id: `return-${row.id || row.salesReference || index}`,
+      voucherNumber: row.salesReference || row.reference || row.id || `RET-${index + 1}`,
+      date: row.returnDate || row.date || '',
+      dueDate: '',
+      salesType: 'All',
+      business: row.business || row.branch || data.company?.branch || 'Main Business',
+      customer: row.customer || 'Walk-in',
+      paymentMethod: row.paymentMethod || 'Return',
+      item: row.item || '—',
+      quantity: Number(row.quantity ?? 0),
+      uom: '',
+      unitPrice: 0,
+      discount: 0,
+      tax: 0,
+      total: Number(row.refundAmount ?? 0),
+      grossSales: 0,
+      salesReturn: Number(row.refundAmount ?? 0),
+      salesAdjustment: 0,
+      netSales: -Number(row.refundAmount ?? 0),
+      amountPaid: 0,
+      outstanding: 0,
+      status: row.status || 'Pending'
+    }));
+    return [...salesTransactions, ...adjustmentTransactions, ...returnTransactions];
+  };
+
+  const transactions = normalizeTransactions();
+  const customers = [...new Set(transactions.map(row => row.customer).filter(Boolean))].sort();
+  const businesses = [...new Set(transactions.map(row => row.business).filter(Boolean))].sort();
+  const products = [...new Set(transactions.map(row => row.item).filter(Boolean))].sort();
+  const paymentMethods = [...new Set(transactions.map(row => row.paymentMethod).filter(Boolean))].sort();
+
+  const inPeriod = date => {
+    if (!date) return false;
+    const target = new Date(`${String(date).slice(0, 10)}T00:00:00`);
+    if (Number.isNaN(target.getTime())) return false;
+    if (period === 'all') return true;
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (period === 'today') return target.getTime() === today.getTime();
+    if (period === 'week') {
+      const start = new Date(today);
+      start.setDate(today.getDate() - today.getDay());
+      return target >= start && target <= today;
+    }
+    if (period === 'month') return target.getFullYear() === today.getFullYear() && target.getMonth() === today.getMonth();
+    if (period === 'year') return target.getFullYear() === today.getFullYear();
+    return true;
+  };
+
+  const filtered = transactions.filter(row => {
+    const date = String(row.date).slice(0, 10);
+    return (!from || date >= from)
+      && (!to || date <= to)
+      && inPeriod(date)
+      && (salesType === 'All' || row.salesType === salesType)
+      && (!businessFilter || row.business === businessFilter)
+      && (!customerFilter || row.customer === customerFilter)
+      && (!productFilter || row.item === productFilter)
+      && (!voucherFilter || row.voucherNumber.toLowerCase().includes(voucherFilter.trim().toLowerCase()))
+      && (!paymentFilter || row.paymentMethod === paymentFilter)
+      && (!statusFilter || row.status.toLowerCase() === statusFilter.toLowerCase());
+  });
+
+  const totals = filtered.reduce((sum, row) => {
+    sum.sales += row.total;
+    sum.cash += row.salesType === 'Cash' ? row.total : 0;
+    sum.credit += row.salesType === 'Credit' ? row.total : 0;
+    sum.discount += row.discount;
+    sum.tax += row.tax;
+    sum.returns += Number(row.salesReturn || 0);
+    sum.adjustments += Number(row.salesAdjustment || 0);
+    sum.netSales += row.netSales != null
+      ? Number(row.netSales)
+      : Number(row.total || 0) - Number(row.salesReturn || 0) - Number(row.salesAdjustment || 0);
+    sum.collected += row.salesType === 'Cash' ? row.amountPaid : row.amountPaid;
+    sum.outstanding += row.outstanding;
+    return sum;
+  }, { sales: 0, cash: 0, credit: 0, discount: 0, tax: 0, returns: 0, adjustments: 0, netSales: 0, collected: 0, outstanding: 0 });
+  const transactionCount = new Set(filtered.map(row => row.voucherNumber)).size;
+
+  const aging = [
+    { label: 'Current', value: 0 },
+    { label: '1-30 Days', value: 0 },
+    { label: '31-60 Days', value: 0 },
+    { label: '61-90 Days', value: 0 },
+    { label: 'Over 90 Days', value: 0 }
+  ];
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  transactions.filter(row => row.salesType === 'Credit' && row.outstanding > 0).forEach(row => {
+    const due = row.dueDate ? new Date(`${String(row.dueDate).slice(0, 10)}T00:00:00`) : null;
+    if (!due || Number.isNaN(due.getTime()) || due >= today) aging[0].value += row.outstanding;
+    else {
+      const days = Math.floor((today - due) / 86400000);
+      if (days <= 30) aging[1].value += row.outstanding;
+      else if (days <= 60) aging[2].value += row.outstanding;
+      else if (days <= 90) aging[3].value += row.outstanding;
+      else aging[4].value += row.outstanding;
+    }
+  });
+
+  const sorted = [...filtered].sort((a, b) => {
+    const av = a[sortKey] ?? '';
+    const bv = b[sortKey] ?? '';
+    const result = typeof av === 'number' && typeof bv === 'number'
+      ? av - bv
+      : String(av).localeCompare(String(bv));
+    return sortDir === 'asc' ? result : -result;
+  });
+  const pageSize = 10;
+  const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize));
+  const safePage = Math.min(page, pageCount);
+  const pageRows = sorted.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  const cashVsCredit = [
+    { name: 'Cash', value: totals.cash },
+    { name: 'Credit', value: totals.credit }
+  ];
+  const trendMap = new Map();
+  filtered.forEach(row => {
+    const key = String(row.date).slice(0, 10);
+    if (key) trendMap.set(key, (trendMap.get(key) || 0) + row.total);
+  });
+  const dailyTrend = [...trendMap.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, value]) => ({ date, value }));
+
+  const topProductsMap = new Map();
+  const topCustomersMap = new Map();
+  filtered.forEach(row => {
+    topProductsMap.set(row.item, (topProductsMap.get(row.item) || 0) + row.quantity * row.unitPrice);
+    topCustomersMap.set(row.customer, (topCustomersMap.get(row.customer) || 0) + row.total);
+  });
+  const topProducts = [...topProductsMap].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value).slice(0, 8);
+  const topCustomers = [...topCustomersMap].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value).slice(0, 8);
+
+  const title = keyName === 'report-cash-sales'
+    ? 'Cash Sales Report'
+    : keyName === 'report-credit-sales'
+      ? 'Credit Sales Report'
+      : keyName === 'report-sales-vouchers'
+        ? 'Sales Voucher Report'
+        : keyName === 'report-consolidated-sales'
+          ? 'Consolidated Sales Report'
+          : keyName === 'report-credit-aging'
+            ? 'Accounts Receivable Aging Report'
+          : keyName === 'report-daily-sales'
+            ? 'Daily Sales Report'
+            : keyName === 'report-monthly-sales'
+              ? 'Monthly Sales Report'
+              : keyName === 'report-annual-sales'
+                ? 'Annual Sales Report'
+                : keyName === 'report-customer-sales'
+                  ? 'Customer Sales Report'
+                  : keyName === 'report-product-sales'
+                    ? 'Product Sales Report'
+                    : 'Sales Management Dashboard';
+
+  const sortBy = key => {
+    if (sortKey === key) setSortDir(current => current === 'asc' ? 'desc' : 'asc');
+    else { setSortKey(key); setSortDir('asc'); }
+  };
+
+  const exportCsv = () => {
+    const headers = ['Voucher Number', 'Voucher Date', 'Customer', 'Sales Type', 'Payment Method', 'Trade Element', 'Quantity', 'Unit Price', 'Discount', 'Tax', 'Total', 'Amount Paid', 'Outstanding', 'Status'];
+    const escape = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const body = sorted.map(row => [row.voucherNumber, row.date, row.customer, row.salesType, row.paymentMethod, row.item, row.quantity, row.unitPrice, row.discount, row.tax, row.total, row.amountPaid, row.outstanding, row.status].map(escape).join(','));
+    const blob = new Blob([[headers.map(escape).join(','), ...body].join('\n')], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${title.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const exportExcel = async () => {
+    const XLSX = await import('xlsx');
+    const sheetRows = sorted.map(row => ({
+      'Voucher Number': row.voucherNumber,
+      'Voucher Date': row.date,
+      'Due Date': row.dueDate,
+      Customer: row.customer,
+      'Sales Type': row.salesType,
+      'Payment Method': row.paymentMethod,
+      'Trade Element': row.item,
+      Quantity: row.quantity,
+      'Unit Price': row.unitPrice,
+      Discount: row.discount,
+      Tax: row.tax,
+      Total: row.total,
+      'Amount Paid': row.amountPaid,
+      Outstanding: row.outstanding,
+      Status: row.status
+    }));
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(sheetRows), 'Sales Report');
+    XLSX.writeFile(workbook, `${title.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.xlsx`);
+  };
+
+  const exportPdf = async () => {
+    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
+    const doc = new jsPDF({ orientation: 'landscape' });
+    doc.text(`NEXORA - ${title}`, 14, 16);
+    doc.setFontSize(9);
+    doc.text(`${data.company?.name || ''} | Total: ${formatCurrency(totals.sales)} | Collected: ${formatCurrency(totals.collected)} | Outstanding: ${formatCurrency(totals.outstanding)}`, 14, 22);
+    autoTable(doc, {
+      head: [['Voucher', 'Date', 'Customer', 'Type', 'Payment', 'Trade Element', 'Qty', 'Unit Price', 'Discount', 'Tax', 'Total', 'Paid', 'Outstanding', 'Status']],
+      body: sorted.map(row => [row.voucherNumber, row.date, row.customer, row.salesType, row.paymentMethod, row.item, row.quantity, row.unitPrice, row.discount, row.tax, row.total, row.amountPaid, row.outstanding, row.status]),
+      startY: 27,
+      styles: { fontSize: 7, cellPadding: 2 },
+      headStyles: { fillColor: [23, 40, 59] },
+      repeatHeader: true
+    });
+    doc.save(`${title.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.pdf`);
+  };
+
+  const clearFilters = () => {
+    setFrom('');
+    setTo('');
+    setPeriod('all');
+    setSalesType(keyName === 'report-cash-sales' ? 'Cash' : keyName === 'report-credit-sales' ? 'Credit' : 'All');
+    setBusinessFilter('');
+    setCustomerFilter('');
+    setProductFilter('');
+    setVoucherFilter('');
+    setPaymentFilter('');
+    setStatusFilter('');
+    setPage(1);
+  };
+
+  return <div className="sales-management-report">
+    <div className="page-heading">
+      <div><p>Sales Reports</p><h1>{title}</h1></div>
+      <div className="button-row">
+        <button type="button" onClick={()=>setPreviewOpen(true)}>Preview Report</button>
+        <button type="button" onClick={exportPdf}>Export PDF</button>
+        <button type="button" onClick={exportExcel}>Export Excel</button>
+        <button type="button" onClick={exportCsv}>CSV</button>
+        <button type="button" onClick={() => window.print()}>Print Report</button>
+      </div>
     </div>
+
+    <section className="sales-report-kpis">
+      <div><span>Total Sales</span><strong>{formatCurrency(totals.sales)}</strong></div>
+      <div><span>Cash Sales</span><strong>{formatCurrency(totals.cash)}</strong></div>
+      <div><span>Credit Sales</span><strong>{formatCurrency(totals.credit)}</strong></div>
+      <div><span>Sales Returns</span><strong>{formatCurrency(totals.returns)}</strong></div>
+      <div><span>Sales Adjustments</span><strong>{formatCurrency(totals.adjustments)}</strong></div>
+      <div><span>Net Sales</span><strong>{formatCurrency(totals.netSales)}</strong></div>
+      <div><span>Discounts</span><strong>{formatCurrency(totals.discount)}</strong></div>
+      <div><span>Tax</span><strong>{formatCurrency(totals.tax)}</strong></div>
+      <div><span>Amount Collected</span><strong>{formatCurrency(totals.collected)}</strong></div>
+      <div><span>Outstanding Credit</span><strong>{formatCurrency(totals.outstanding)}</strong></div>
+      <div><span>Transactions</span><strong>{transactionCount}</strong></div>
+    </section>
+
+    {keyName === 'report-credit-aging' && <section className="panel sales-aging-panel">
+      <h2>Accounts Receivable Aging</h2>
+      <div className="sales-aging-grid">{aging.map(bucket =>
+        <div key={bucket.label}><span>{bucket.label}</span><strong>{formatCurrency(bucket.value)}</strong></div>
+      )}</div>
+      <div className="table-wrap" style={{ marginTop: '10px' }}>
+        <table className="sales-report-table">
+          <thead><tr><th>Customer Name</th><th>Total Credit Sales</th><th>Payments Received</th><th>Outstanding Balance</th><th>Current Receivables</th><th>1–30 Days</th><th>31–60 Days</th><th>61–90 Days</th><th>Above 90 Days</th><th>Customer Credit Balance</th></tr></thead>
+          <tbody>{customers.map(customer => {
+            const creditRows = transactions.filter(row => row.customer === customer && row.salesType === 'Credit');
+            const creditSales = creditRows.reduce((sum, row) => sum + row.total, 0);
+            const payments = creditRows.reduce((sum, row) => sum + row.amountPaid, 0);
+            const outstanding = creditRows.reduce((sum, row) => sum + row.outstanding, 0);
+            const buckets = [0, 0, 0, 0, 0];
+            creditRows.forEach(row => {
+              const due = row.dueDate ? new Date(`${String(row.dueDate).slice(0, 10)}T00:00:00`) : null;
+              if (!due || Number.isNaN(due.getTime()) || due >= today) buckets[0] += row.outstanding;
+              else {
+                const days = Math.floor((today - due) / 86400000);
+                if (days <= 30) buckets[1] += row.outstanding;
+                else if (days <= 60) buckets[2] += row.outstanding;
+                else if (days <= 90) buckets[3] += row.outstanding;
+                else buckets[4] += row.outstanding;
+              }
+            });
+            return <tr key={customer}><td>{customer}</td><td className="numeric-cell">{formatCurrency(creditSales)}</td><td className="numeric-cell">{formatCurrency(payments)}</td><td className="numeric-cell">{formatCurrency(outstanding)}</td>{buckets.map((value, index) => <td className="numeric-cell" key={index}>{formatCurrency(value)}</td>)}<td className="numeric-cell">{formatCurrency(outstanding)}</td></tr>;
+          })}</tbody>
+        </table>
+      </div>
+    </section>}
+
+    {keyName !== 'report-credit-aging' && <section className="sales-report-charts">
+      <div className="panel sales-chart-card">
+        <h2>Cash vs Credit</h2>
+        <ResponsiveContainer width="100%" height={220}>
+          <PieChart>
+            <Pie data={cashVsCredit} dataKey="value" nameKey="name" innerRadius={52} outerRadius={82}>
+              {cashVsCredit.map((entry,index) => <Cell key={entry.name} fill={index === 0 ? '#477db5' : '#91c52d'} />)}
+            </Pie>
+            <Tooltip formatter={value => formatCurrency(value)} />
+          </PieChart>
+        </ResponsiveContainer>
+      </div>
+      <div className="panel sales-chart-card">
+        <h2>Daily Sales Trend</h2>
+        <ResponsiveContainer width="100%" height={220}>
+          <LineChart data={dailyTrend}>
+            <CartesianGrid strokeDasharray="3 3" />
+            <XAxis dataKey="date" tick={{ fontSize: 10 }} />
+            <YAxis tick={{ fontSize: 10 }} />
+            <Tooltip formatter={value => formatCurrency(value)} />
+            <Line type="monotone" dataKey="value" stroke="#477db5" strokeWidth={2} dot={false} />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+      <div className="panel sales-chart-card">
+        <h2>Top Products</h2>
+        <ResponsiveContainer width="100%" height={220}>
+          <BarChart data={topProducts} layout="vertical" margin={{ left: 18 }}>
+            <CartesianGrid strokeDasharray="3 3" />
+            <XAxis type="number" tick={{ fontSize: 10 }} />
+            <YAxis type="category" dataKey="name" width={90} tick={{ fontSize: 10 }} />
+            <Tooltip formatter={value => formatCurrency(value)} />
+            <Bar dataKey="value" fill="#91c52d" />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+    </section>}
+
+    <section className="panel sales-report-filters">
+      <div className="filter-bar">
+        <input type="date" value={from} onChange={event => { setFrom(event.target.value); setPage(1); }} title="From date" />
+        <input type="date" value={to} onChange={event => { setTo(event.target.value); setPage(1); }} title="To date" />
+        <select value={period} onChange={event => { setPeriod(event.target.value); setPage(1); }}>
+          <option value="all">All Periods</option>
+          <option value="today">Today</option>
+          <option value="week">This Week</option>
+          <option value="month">This Month</option>
+          <option value="year">This Year</option>
+        </select>
+        <select value={businessFilter} onChange={event => { setBusinessFilter(event.target.value); setPage(1); }}>
+          <option value="">All businesses</option>
+          {businesses.map(business => <option key={business}>{business}</option>)}
+        </select>
+        <select value={salesType} onChange={event => { setSalesType(event.target.value); setPage(1); }}><option>All</option><option>Cash</option><option>Credit</option></select>
+        <input placeholder="Voucher number" value={voucherFilter} onChange={event => { setVoucherFilter(event.target.value); setPage(1); }} />
+        <select value={customerFilter} onChange={event => { setCustomerFilter(event.target.value); setPage(1); }}><option value="">All customers</option>{customers.map(customer => <option key={customer}>{customer}</option>)}</select>
+        <select value={productFilter} onChange={event => { setProductFilter(event.target.value); setPage(1); }}><option value="">All products</option>{products.map(product => <option key={product}>{product}</option>)}</select>
+        <select value={paymentFilter} onChange={event => { setPaymentFilter(event.target.value); setPage(1); }}><option value="">All payment methods</option>{paymentMethods.map(method => <option key={method}>{method}</option>)}</select>
+        <select value={statusFilter} onChange={event => { setStatusFilter(event.target.value); setPage(1); }}><option value="">All statuses</option><option>Confirmed</option><option>Outstanding</option><option>Paid</option><option>Pending</option><option>Cancelled</option></select>
+        <button type="button" onClick={clearFilters}>Clear</button>
+      </div>
+    </section>
+
+    <section className="panel sales-report-table-panel">
+      <div className="table-wrap">
+        <table className="sales-report-table">
+          <thead><tr>
+            {[['voucherNumber','Voucher'],['date','Date'],['customer','Customer'],['salesType','Type'],['paymentMethod','Payment'],['item','Trade Element'],['quantity','Qty'],['unitPrice','Unit Price'],['discount','Discount'],['tax','Tax'],['total','Total'],['amountPaid','Paid'],['outstanding','Outstanding'],['status','Status']].map(([key,label]) =>
+              <th key={key}><button type="button" onClick={() => sortBy(key)}>{label}{sortKey === key ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''}</button></th>
+            )}
+          </tr></thead>
+          <tbody>{pageRows.map(row => <tr key={row.id}>
+            <td>{row.voucherNumber}</td><td>{row.date}</td><td>{row.customer}</td>
+            <td><span className={`sales-type-badge ${row.salesType.toLowerCase()}`}>{row.salesType}</span></td>
+            <td>{row.paymentMethod}</td><td>{row.item}</td><td className="numeric-cell">{row.quantity}</td>
+            <td className="numeric-cell">{formatCurrency(row.unitPrice)}</td><td className="numeric-cell">{formatCurrency(row.discount)}</td>
+            <td className="numeric-cell">{formatCurrency(row.tax)}</td><td className="numeric-cell">{formatCurrency(row.total)}</td>
+            <td className="numeric-cell">{formatCurrency(row.amountPaid)}</td><td className="numeric-cell">{formatCurrency(row.outstanding)}</td>
+            <td><span className={`voucher-status ${row.status.toLowerCase().replace(/\s+/g,'-')}`}>{row.status}</span></td>
+          </tr>)}</tbody>
+        </table>
+        {!pageRows.length && <div className="empty">No sales report data available</div>}
+      </div>
+      <div className="document-grid-footer">
+        <span>{sorted.length} report row{sorted.length === 1 ? '' : 's'}</span>
+        <div className="pagination"><button type="button" disabled={safePage === 1} onClick={() => setPage(safePage - 1)}>Previous</button><span>Page {safePage} of {pageCount}</span><button type="button" disabled={safePage === pageCount} onClick={() => setPage(safePage + 1)}>Next</button></div>
+      </div>
+    </section>
+    <ProfessionalReportPreview
+      open={previewOpen}
+      onClose={()=>setPreviewOpen(false)}
+      title={title}
+      data={data}
+      period={`${from||period==='all'?'All periods':period} — ${to||'All dates'}`}
+      filters={[
+        {label:'Business',value:businessFilter},
+        {label:'Customer',value:customerFilter},
+        {label:'Sales Type',value:salesType},
+        {label:'Payment Method',value:paymentFilter},
+        {label:'Transaction Status',value:statusFilter}
+      ]}
+      kpis={[
+        {label:'Total Sales',value:totals.sales},
+        {label:'Cash Sales',value:totals.cash},
+        {label:'Credit Sales',value:totals.credit},
+        {label:'Net Sales',value:totals.netSales},
+        {label:'Outstanding',value:totals.outstanding}
+      ]}
+      columns={[
+        {key:'voucherNumber',label:'Voucher'},
+        {key:'date',label:'Date'},
+        {key:'customer',label:'Customer'},
+        {key:'salesType',label:'Type'},
+        {key:'paymentMethod',label:'Payment'},
+        {key:'item',label:'Trade Element'},
+        {key:'quantity',label:'Qty',numeric:true},
+        {key:'unitPrice',label:'Unit Price',numeric:true},
+        {key:'discount',label:'Discount',numeric:true},
+        {key:'total',label:'Total',numeric:true},
+        {key:'outstanding',label:'Outstanding',numeric:true},
+        {key:'status',label:'Status'}
+      ]}
+      rows={sorted}
+      formatValue={formatCurrency}
+      preparedBy={getSession()?.employeeName}
+      landscape
+    />
+  </div>;
+}
+
+function ConsolidatedSalesReports({ keyName }){
+  const category = keyName === 'report-sales-transactions'
+    ? { title:'Sales Transaction Report', description:'Vouchers and transaction-level sales details', tabs:salesTransactionTabs, defaultKey:'report-sales-vouchers' }
+    : keyName === 'report-sales-receivables'
+      ? { title:'Customer Receivables & Credit Report', description:'Customer balances and credit aging', tabs:[['Credit Aging','report-credit-aging']], defaultKey:'report-credit-aging' }
+      : { title:'Sales Performance Report', description:'Sales trends, totals and customer or product analysis', tabs:salesReportTabs, defaultKey:'report-sales-dashboard' };
+  const [activeReport,setActiveReport]=useState(category.defaultKey);
+  return <div className="consolidated-sales-report">
+    <div className="page-heading">
+      <div><p>Sales Reports</p><h1>{category.title}</h1></div>
+    </div>
+    <p className="sales-category-description">{category.description}</p>
+    <nav className="sales-category-tabs" aria-label={`${category.title} views`}>
+      {category.tabs.map(([label,key])=><button type="button" key={key} className={activeReport===key?'active':''} onClick={()=>setActiveReport(key)}>{label}</button>)}
+    </nav>
+    {activeReport === 'report-sales-adjustment' || activeReport === 'report-sales-return'
+      ? <Reports key={activeReport} keyName={activeReport}/>
+      : <SalesReportView key={activeReport} keyName={activeReport}/>}
+  </div>;
+}
+
+function ConsolidatedCategoryReports({ keyName }){
+  const categories = {
+    'report-inventory': {
+      title:'Inventory Reports',
+      tabs:[
+        ['Stock Summary','report-stock-balance'],
+        ['Stock Movement','report-bin-cards'],
+        ['Stock Valuation','report-stocks'],
+        ['Low Stock','report-minimum-stock'],
+        ['Stock Adjustment','report-stock-adjustment']
+      ],
+      defaultKey:'report-stock-balance'
+    },
+    'report-purchase': {
+      title:'Purchase Reports',
+      tabs:[['Purchase Summary','report-purchase-summary'],['Purchase Transactions','report-purchase-transactions'],['Supplier Payables','report-supplier-payables']],
+      defaultKey:'report-purchase-summary'
+    },
+    'report-financial': {
+      title:'Financial Reports',
+      tabs:[['Income & Expense','report-income-expense'],['Cash Flow','report-cash-flow'],['Profit & Loss','report-profit-loss'],['Balance Sheet','report-balance-sheet']],
+      defaultKey:'report-income-expense'
+    },
+    'report-customer': {
+      title:'Customer Reports',
+      tabs:[['Customer Statement','report-customer-statement'],['Customer Balance','report-customer-balance'],['Customer Ledger','report-customer-ledger']],
+      defaultKey:'report-customer-statement'
+    },
+    'report-supplier': {
+      title:'Supplier Reports',
+      tabs:[['Supplier Statement','report-supplier-statement'],['Supplier Balance','report-supplier-balance'],['Supplier Ledger','report-supplier-ledger']],
+      defaultKey:'report-supplier-statement'
+    },
+    'report-employee': {
+      title:'Employee Reports',
+      tabs:[['Employee Summary','report-employee-summary'],['Attendance Summary','report-attendance-summary'],['Payroll Summary','report-payroll-summary']],
+      defaultKey:'report-employee-summary'
+    },
+    'report-business': {
+      title:'Business Reports',
+      tabs:[['Business Performance','report-business-performance'],['Consolidated Business Summary','report-business-summary']],
+      defaultKey:'report-business-performance'
+    }
+  };
+  const category = categories[keyName];
+  const [activeReport,setActiveReport]=useState(category.defaultKey);
+  return <div className="consolidated-sales-report">
+    <div className="page-heading"><div><p>Reports</p><h1>{category.title}</h1></div></div>
+    <nav className="sales-category-tabs" aria-label={`${category.title} views`}>
+      {category.tabs.map(([label,key])=><button type="button" key={key} className={activeReport===key?'active':''} onClick={()=>setActiveReport(key)}>{label}</button>)}
+    </nav>
+    <Reports key={activeReport} keyName={activeReport}/>
   </div>;
 }
 
 function Reports({keyName}){
   const data=useMemo(()=>getData(),[keyName]);
+  const [previewOpen,setPreviewOpen]=useState(false);
   const [from,setFrom]=useState('');
   const [to,setTo]=useState('');
   const [search,setSearch]=useState('');
@@ -587,6 +1739,87 @@ function Reports({keyName}){
       const quantity=stockQuantitiesByItem.get(item.name)||0;
       return {item:item.name,uom:unitForItem(data,item.name),batch:item.batchNumber||'',quantity,expiryDate:item.expiryDate,status:days<0?'Expired':days<=30?'Within 30 days':days<=60?'Within 60 days':days<=90?'Within 90 days':'Normal',store:'All Stores'};
     }).filter(row=>row.status!=='Normal');
+  }else if(keyName==='report-stocks'){
+    rows=(data.stockBalances||[]).map(balance=>{
+      const unitCost=Number(balance.unitCost||0);
+      return {item:balance.item,uom:unitForItem(data,balance.item),store:balance.store,quantity:Number(balance.quantity||0),unitCost,valuation:Number(balance.quantity||0)*unitCost};
+    });
+  }else if(keyName==='report-stock-adjustment'){
+    rows=(data.stockAdjustments||[]).map(row=>({...row,uom:row.uom||unitForItem(data,row.item)}));
+  }else if(keyName==='report-purchase-summary'||keyName==='report-purchase-transactions'||keyName==='report-supplier-payables'){
+    const purchaseRows=(data.purchaseOrders||[]);
+    if(keyName==='report-purchase-summary'){
+      const totals=new Map();
+      purchaseRows.forEach(row=>{
+        const supplier=row.supplier||'Unknown Supplier';
+        const amount=Number(row.grandTotal||row.totalAmount||((Number(row.quantity||0)*Number(row.unitCost||0))-Number(row.discount||0)+Number(row.tax||0))||0);
+        totals.set(supplier,(totals.get(supplier)||0)+amount);
+      });
+      rows=[...totals].map(([supplier,total])=>({supplier,total}));
+    }else if(keyName==='report-supplier-payables'){
+      rows=(data.purchaseOrders||[]).filter(row=>row.status!=='Paid').map(row=>({
+        supplier:row.supplier||'Unknown Supplier',
+        reference:row.reference||row.id||'—',
+        date:row.orderDate||row.date||'',
+        amount:Number(row.grandTotal||row.totalAmount||0),
+        outstanding:Number(row.outstanding||row.grandTotal||row.totalAmount||0),
+        status:row.status||'Pending'
+      }));
+    }else{
+      rows=purchaseRows;
+    }
+  }else if(keyName.startsWith('report-customer')){
+    rows=(data.customers||[]).map(customer=>({
+      customer:customer.name||customer.organizationName||customer.fullName||'—',
+      code:customer.code||customer.id||'',
+      phone:customer.mobilePhone||customer.phone||'',
+      email:customer.email||'',
+      creditBalance:(data.creditSales||[]).filter(row=>row.customer===customer.name).reduce((sum,row)=>sum+Math.max(0,Number(row.grandTotal||row.totalAmount||0)-Number(row.amountPaid||0)),0),
+      status:customer.state||customer.status||'Active'
+    }));
+  }else if(keyName.startsWith('report-supplier')){
+    rows=(data.suppliers||[]).map(supplier=>({
+      supplier:supplier.name||supplier.organizationName||supplier.fullName||'—',
+      code:supplier.code||supplier.id||'',
+      phone:supplier.mobilePhone||supplier.phone||'',
+      email:supplier.email||'',
+      payable:(data.purchaseOrders||[]).filter(row=>row.supplier===supplier.name).reduce((sum,row)=>sum+Number(row.outstanding||row.grandTotal||row.totalAmount||0),0),
+      status:supplier.state||supplier.status||'Active'
+    }));
+  }else if(keyName.startsWith('report-employee')){
+    rows=(data.employees||[]).map(employee=>({
+      employee:employee.fullName||employee.name||'—',
+      code:employee.code||employee.id||'',
+      department:employee.department||'',
+      position:employee.position||'',
+      employmentDate:employee.employmentDate||'',
+      status:employee.state||employee.status||'Active'
+    }));
+  }else if(keyName==='report-business-performance'||keyName==='report-business-summary'){
+    const sales=[...(data.sales||[]),...(data.creditSales||[])];
+    rows=[{
+      business:data.company?.branch||'Main Business',
+      sales: sales.reduce((sum,row)=>sum+Number(row.grandTotal||row.totalAmount||0),0),
+      purchases:(data.purchaseOrders||[]).reduce((sum,row)=>sum+Number(row.grandTotal||row.totalAmount||0),0),
+      stockValue:(data.stockBalances||[]).reduce((sum,row)=>sum+Number(row.quantity||0)*Number(row.unitCost||0),0),
+      customers:(data.customers||[]).length,
+      suppliers:(data.suppliers||[]).length
+    }];
+  }else if(keyName==='report-income-expense'||keyName==='report-cash-flow'||keyName==='report-profit-loss'||keyName==='report-balance-sheet'){
+    const sales=[...(data.sales||[]),...(data.creditSales||[])];
+    const salesAmount=sales.reduce((sum,row)=>sum+Number(row.grandTotal||row.totalAmount||0),0);
+    const purchases=(data.purchaseOrders||[]).reduce((sum,row)=>sum+Number(row.grandTotal||row.totalAmount||0),0);
+    const cashReceived=sales.filter(row=>row.status!=='Cancelled').reduce((sum,row)=>sum+Number(row.amountPaid||0),0);
+    const payables=(data.purchaseOrders||[]).filter(row=>row.status!=='Paid').reduce((sum,row)=>sum+Number(row.outstanding||row.grandTotal||row.totalAmount||0),0);
+    if(keyName==='report-income-expense'){
+      rows=[{category:'Sales / Income',amount:salesAmount},{category:'Purchase / Expense',amount:purchases}];
+    }else if(keyName==='report-cash-flow'){
+      rows=[{category:'Cash received from sales',amount:cashReceived},{category:'Cash purchases / payables',amount:payables}];
+    }else if(keyName==='report-profit-loss'){
+      rows=[{category:'Income',amount:salesAmount},{category:'Purchases / Expenses',amount:purchases},{category:'Net Result',amount:salesAmount-purchases}];
+    }else{
+      rows=[{category:'Inventory / Stock Value',amount:(data.stockBalances||[]).reduce((sum,row)=>sum+Number(row.quantity||0)*Number(row.unitCost||0),0)},{category:'Customer Receivables',amount:(data.creditSales||[]).reduce((sum,row)=>sum+Math.max(0,Number(row.grandTotal||row.totalAmount||0)-Number(row.amountPaid||0)),0)},{category:'Supplier Payables',amount:payables}];
+    }
   }
   rows=rows.filter(row=>{
     const date=String(row.date||row.salesDate||row.receivingDate||row.issueDate||row.transferDate||row.returnDate||row.adjustmentDate||row.consumptionDate||row.orderDate||'');
@@ -594,6 +1827,29 @@ function Reports({keyName}){
     return (!from||date.slice(0,10)>=from)&&(!to||date.slice(0,10)<=to)&&(!search||JSON.stringify(row).toLowerCase().includes(search.toLowerCase()))&&(!status||String(row.status||'').toLowerCase()===status.toLowerCase())&&(!isInventoryReport||!unitFilter||row.uom===unitFilter)&&(!supportsStoreFilter||!storeFilter||rowStores.includes(storeFilter));
   });
   const exportExcel=async()=>{let XLSX;try{XLSX=await import('xlsx')}catch(error){console.error('Excel export module failed to load.',error);alert('Excel export could not be loaded. Please try again.');return;}const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows),title);XLSX.writeFile(wb,`${title}.xlsx`)}
-  const exportPdf=async()=>{let jsPDF;let autoTable;try{[{default:jsPDF},{default:autoTable}]=await Promise.all([import('jspdf'),import('jspdf-autotable')])}catch(error){console.error('PDF export modules failed to load.',error);alert('PDF export could not be loaded. Please try again.');return;}const doc=new jsPDF();doc.text(`NEXORA - ${title}`,14,16);const keys=Object.keys(rows[0]||{reference:'',date:'',status:''}).slice(0,10);autoTable(doc,{head:[keys],body:rows.map(r=>keys.map(k=>r[k]??'')),startY:22});doc.save(`${title}.pdf`)}
-  return <div><div className="page-heading"><div><p>Reports</p><h1>{title}</h1></div><div className="button-row"><button onClick={exportPdf}>PDF</button><button onClick={exportExcel}>Excel</button><button onClick={()=>window.print()}>Print</button></div></div><section className="panel"><div className={`filter-bar${isInventoryReport?' inventory-report-filter':''}`}><input type="date" value={from} onChange={e=>setFrom(e.target.value)} title="From date"/><input type="date" value={to} onChange={e=>setTo(e.target.value)} title="To date"/><input placeholder="Search report..." value={search} onChange={e=>setSearch(e.target.value)}/>{isInventoryReport&&<select aria-label="Filter by unit of measurement" value={unitFilter} onChange={e=>setUnitFilter(e.target.value)}><option value="">All units</option>{uomOptions.map(unit=><option key={unit}>{unit}</option>)}</select>}{supportsStoreFilter&&<select aria-label="Filter by store" value={storeFilter} onChange={e=>setStoreFilter(e.target.value)}><option value="">All stores</option>{storeOptions.map(store=><option key={store}>{store}</option>)}</select>}<select value={status} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option><option>Pending</option><option>Confirmed</option><option>Approved</option><option>Rejected</option><option>Accepted</option><option>Outstanding</option><option>Paid</option></select></div><div className="table-wrap"><table><thead><tr>{Object.keys(rows[0]||{reference:'',date:'',status:''}).slice(0,10).map(k=><th key={k}>{k.replace(/([A-Z])/g,' $1').replace(/^./,c=>c.toUpperCase())}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={r.id||i}>{Object.keys(r).slice(0,10).map(k=><td key={k}>{String(r[k]??'')}</td>)}</tr>)}</tbody></table>{!rows.length&&<div className="empty">No report data available</div>}</div></section></div>
+  const exportPdf=async()=>{let jsPDF;let autoTable;try{[{default:jsPDF},{default:autoTable}]=await Promise.all([import('jspdf'),import('jspdf-autotable')])}catch(error){console.error('PDF export modules failed to load.',error);alert('PDF export could not be loaded. Please try again.');return;}const landscape=Object.keys(rows[0]||{}).length>7;const doc=new jsPDF({orientation:landscape?'landscape':'portrait',unit:'mm',format:'a4'});doc.setProperties({title,subject:`NEXORA ERP ${title}`,author:data.company?.name||'NEXORA'});doc.setFontSize(16);doc.text(data.company?.name||'NEXORA',14,14);doc.setFontSize(10);doc.text(data.company?.branch||'',14,20);doc.text([data.company?.address,data.company?.phone,data.company?.email].filter(Boolean).join(' | '),14,25);doc.setFontSize(15);doc.text(title,14,34);doc.setFontSize(9);doc.text(`Reporting Period: ${from||'All'} to ${to||'All'}  |  Generated: ${new Date().toLocaleString()}`,14,40);doc.text(`Filters: ${status?'Status '+status:'All statuses'}${search?' | Search '+search:''}${storeFilter?' | Store '+storeFilter:''}${unitFilter?' | Unit '+unitFilter:''}`,14,45);const keys=Object.keys(rows[0]||{reference:'',date:'',status:''}).slice(0,12);const headers=keys.map(k=>k.replace(/([A-Z])/g,' $1').replace(/^./,c=>c.toUpperCase()));autoTable(doc,{head:[headers],body:rows.map(r=>keys.map(k=>r[k]??'')),startY:50,theme:'grid',styles:{fontSize:8,cellPadding:2.5,overflow:'linebreak'},headStyles:{fillColor:[23,40,59],textColor:[255,255,255],fontStyle:'bold'},alternateRowStyles:{fillColor:[248,250,251]},margin:{top:12,bottom:16,left:14,right:14},showHead:'everyPage',didDrawPage:hook=>{const page=doc.getNumberOfPages();const pageSize=doc.internal.pageSize;doc.setFontSize(8);doc.setTextColor(100);doc.text(`${data.company?.name||'NEXORA'} | Prepared: ${getSession()?.employeeName||'—'} | Approved: —`,14,pageSize.getHeight()-8);doc.text(`Page ${page}`,pageSize.getWidth()-24,pageSize.getHeight()-8);}});doc.save(`${title.replace(/[^a-z0-9]+/gi,'-').toLowerCase()}.pdf`)}
+  const quantityKeys=new Set(['quantity','qty','minimum','maximum','minimumStock','maximumStock','received','issued','receivedQuantity','issuedQuantity','shortageQuantity','currentQuantity']);
+  const previewColumns=Object.keys(rows[0]||{}).slice(0,12).map(key=>{
+    const quantity=quantityKeys.has(key)||/^(quantity|qty|received|issued)/i.test(key);
+    const monetary=!quantity&&/amount|total|balance|payable|receivable|sales|purchases|value|outstanding|cost|discount|tax|paid|price|subtotal/i.test(key);
+    return {
+      key,
+      label:key.replace(/([A-Z])/g,' $1').replace(/^./,character=>character.toUpperCase()),
+      numeric:quantity||monetary,
+      quantity,
+      monetary,
+      render:quantity
+        ? row=>Number(row[key]||0).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:3})
+        : monetary
+          ? row=>formatCurrency(row[key])
+          : undefined
+    };
+  });
+  const previewKpis=rows.length?previewColumns.filter(column=>column.numeric).slice(0,4).map(column=>{
+    const value=rows.reduce((sum,row)=>sum+Number(row[column.key]||0),0);
+    return {label:column.label,value,format:item=>column.quantity
+      ? Number(item||0).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:3})
+      : formatCurrency(item)};
+  }):[];
+  return <div><div className="page-heading"><div><p>Reports</p><h1>{title}</h1></div><div className="button-row"><button onClick={()=>setPreviewOpen(true)}>Preview Report</button><button onClick={exportPdf}>Export PDF</button><button onClick={exportExcel}>Export Excel</button><button onClick={()=>window.print()}>Print Report</button></div></div><section className="panel"><div className={`filter-bar${isInventoryReport?' inventory-report-filter':''}`}><input type="date" value={from} onChange={e=>setFrom(e.target.value)} title="From date"/><input type="date" value={to} onChange={e=>setTo(e.target.value)} title="To date"/><input placeholder="Search report..." value={search} onChange={e=>setSearch(e.target.value)}/>{isInventoryReport&&<select aria-label="Filter by unit of measurement" value={unitFilter} onChange={e=>setUnitFilter(e.target.value)}><option value="">All units</option>{uomOptions.map(unit=><option key={unit}>{unit}</option>)}</select>}{supportsStoreFilter&&<select aria-label="Filter by store" value={storeFilter} onChange={e=>setStoreFilter(e.target.value)}><option value="">All stores</option>{storeOptions.map(store=><option key={store}>{store}</option>)}</select>}<select value={status} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option><option>Pending</option><option>Confirmed</option><option>Approved</option><option>Rejected</option><option>Accepted</option><option>Outstanding</option><option>Paid</option></select></div><div className="table-wrap"><table><thead><tr>{Object.keys(rows[0]||{reference:'',date:'',status:''}).slice(0,10).map(k=><th key={k}>{k.replace(/([A-Z])/g,' $1').replace(/^./,c=>c.toUpperCase())}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={r.id||i}>{Object.keys(r).slice(0,10).map(k=><td key={k}>{String(r[k]??'')}</td>)}</tr>)}</tbody></table>{!rows.length&&<div className="empty">No report data available</div>}</div></section><ProfessionalReportPreview open={previewOpen} onClose={()=>setPreviewOpen(false)} title={title} data={data} period={`${from||'All dates'} — ${to||'All dates'}`} filters={[{label:'Business',value:data.company?.branch},{label:'Status',value:status},{label:'Search',value:search},{label:'Store',value:storeFilter},{label:'Unit',value:unitFilter}]} kpis={previewKpis} columns={previewColumns} rows={rows} formatValue={value=>typeof value==='number'?value.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:2}):String(value??'')} preparedBy={getSession()?.employeeName} landscape={Object.keys(rows[0]||{}).length>7}/></div>
 }

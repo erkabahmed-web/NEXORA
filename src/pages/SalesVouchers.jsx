@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Eye, Pencil, Plus, Printer, X } from 'lucide-react';
+import { Check, Eye, Pencil, Plus, X } from 'lucide-react';
 import { generateReferenceNumber, getData, getSession, hasPermission, logActivity, saveData } from '../services/storage';
-
-const defaultPaymentMethods = ['Cash', 'Cheque', 'CPO', 'Visa Card', 'Debit Card', 'MasterCard', 'Mobile Money', 'Credit', 'Direct Bill'];
+import TradeElements, { getTradeElementKey, TradeElementSelector } from '../components/TradeElements';
+import VoucherPreview from '../components/VoucherPreview';
+import { ETHIOPIAN_PAYMENT_METHODS, generateVoucherNumber, getLoggedInEmployee } from '../utils/vouchers';
 
 function recordName(record) {
   return record.name || record.fullName || record.organizationName || record.tradeName || record.code || '';
@@ -58,18 +59,20 @@ function newLine() {
   };
 }
 
-function newVoucher() {
-  const id = generateReferenceNumber('VCH');
+function newVoucher(data) {
+  const employee = getLoggedInEmployee(data);
+  const id = generateVoucherNumber('sales-vouchers', { data });
   return {
     id,
     voucherNumber: id,
     date: localDate(),
     customerId: '',
     customer: '',
-    salespersonId: '',
-    salesperson: '',
-    referenceNumber: '',
+    salespersonId: employee.id,
+    salesperson: employee.name,
+    preparedBy: employee.name,
     paymentMethod: 'Cash',
+    amountPaid: 0,
     remarks: '',
     status: 'Draft',
     lines: [newLine()]
@@ -112,14 +115,14 @@ export default function SalesVouchers() {
   const decimals = Number.isInteger(Number(currency?.decimalPlaces)) && Number(currency.decimalPlaces) >= 0 && Number(currency.decimalPlaces) <= 6
     ? Number(currency.decimalPlaces)
     : 2;
-  const paymentMethods = (data.miscLibraries?.paymentMethods || [])
+  const configuredPaymentMethods = (data.miscLibraries?.paymentMethods || [])
     .filter(isActive)
     .map(method => method.name)
     .filter(Boolean);
-  const methods = paymentMethods.length ? paymentMethods : defaultPaymentMethods;
+  const methods = [...new Set([...ETHIOPIAN_PAYMENT_METHODS, ...configuredPaymentMethods])];
   const vouchers = (data.salesVouchers || []).filter(voucher => {
     const query = search.trim().toLowerCase();
-    return !query || [voucher.voucherNumber, voucher.referenceNumber, voucher.customer, voucher.salesperson, voucher.status]
+    return !query || [voucher.voucherNumber, voucher.customer, voucher.salesperson, voucher.status]
       .some(value => String(value || '').toLowerCase().includes(query));
   });
 
@@ -136,7 +139,7 @@ export default function SalesVouchers() {
   const beginNew = () => {
     if (!canCreate) { showMessage('You do not have Create permission for sales vouchers.'); return; }
     setMessage(null);
-    setEditing(newVoucher());
+    setEditing(newVoucher(data));
   };
 
   const updateHeader = (key, value) => {
@@ -152,12 +155,12 @@ export default function SalesVouchers() {
     setMessage(null);
   };
 
-  const selectCatalogItem = (lineId, itemKey) => {
-    const item = catalog.find(record => `${record.itemType}:${recordKey(record)}` === itemKey);
+  const selectCatalogItem = (lineId, item) => {
     if (!item) {
       updateLine(lineId, { itemKey: '', itemType: '', itemName: '', barcode: '', description: '', uom: '', unitPrice: 0, taxRate: 0 });
       return;
     }
+    const itemKey = getTradeElementKey(item);
     const rate = taxRate(item.tax);
     const listedPrice = Number(item.sellingPrice ?? item.price ?? 0);
     const priceIncludesTax = (item.priceType || 'After VAT') === 'After VAT' && rate > 0;
@@ -177,9 +180,6 @@ export default function SalesVouchers() {
     if (!voucher.date) return 'Enter a voucher date.';
     const customer = (latestData.customers || []).find(row => recordKey(row) === voucher.customerId && isActive(row));
     if (!customer) return 'Select an active customer.';
-    if (voucher.salespersonId && !(latestData.employees || []).some(row => recordKey(row) === voucher.salespersonId && isActive(row))) {
-      return 'Select an active employee or clear the salesperson field.';
-    }
     if (!voucher.lines?.length) return 'Add at least one voucher line.';
     const activeCatalog = [
       ...(latestData.items || []).filter(isActive).map(record => ({ ...record, itemType: 'item' })),
@@ -202,6 +202,9 @@ export default function SalesVouchers() {
       if (!Number.isFinite(Number(line.taxRate)) || Number(line.taxRate) < 0 || Number(line.taxRate) > 100) {
         return 'Tax rates must be between zero and 100 percent.';
       }
+    }
+    if (!Number.isFinite(Number(voucher.amountPaid)) || Number(voucher.amountPaid) < 0) {
+      return 'Amount Paid must be zero or greater.';
     }
     return '';
   };
@@ -244,7 +247,8 @@ export default function SalesVouchers() {
     const voucher = {
       ...editing,
       customer: recordName(selectedCustomer),
-      salesperson: selectedEmployee ? recordName(selectedEmployee) : '',
+      salesperson: selectedEmployee ? recordName(selectedEmployee) : getLoggedInEmployee(latestData).name,
+      preparedBy: getLoggedInEmployee(latestData).name,
       paymentMethod: editing.paymentMethod || methods[0] || 'Cash',
       status,
       lines,
@@ -252,6 +256,8 @@ export default function SalesVouchers() {
       discountTotal: roundAmount(totals.discount, decimals),
       taxTotal: roundAmount(totals.tax, decimals),
       grandTotal: roundAmount(totals.total, decimals),
+      amountPaid: roundAmount(Math.max(0, Number(editing.amountPaid || 0)), decimals),
+      exchangeAmount: roundAmount(Math.max(0, Number(editing.amountPaid || 0) - totals.total), decimals),
       ...(status === 'Confirmed' ? { confirmedAt: new Date().toISOString(), inventoryPosted: true } : {})
     };
 
@@ -314,7 +320,7 @@ export default function SalesVouchers() {
         id: `${voucher.id}:${line.id}`,
         voucherId: voucher.id,
         voucherNumber: voucher.voucherNumber,
-        reference: voucher.referenceNumber || voucher.voucherNumber,
+        reference: voucher.voucherNumber,
         date: voucher.date,
         customer: voucher.customer,
         salesperson: voucher.salesperson,
@@ -424,9 +430,12 @@ export default function SalesVouchers() {
   };
 
   const displayTotals = editing ? totalsFor(editing.lines, decimals) : null;
+  const displayExchangeAmount = editing
+    ? Math.max(0, Number(editing.amountPaid || 0) - Number(displayTotals?.total || 0))
+    : 0;
 
   return (
-    <div className="sales-vouchers">
+    <div className={`sales-vouchers${editing ? ' voucher-preparation-page' : ''}`}>
       <div className="page-heading">
         <div><p>Sales</p><h1>Prepare Vouchers</h1></div>
         {!editing && <button className="primary" disabled={!canCreate} onClick={beginNew}><Plus aria-hidden="true" /> New Voucher</button>}
@@ -435,47 +444,39 @@ export default function SalesVouchers() {
 
       {editing ? (
         <section className="panel sales-voucher-editor">
-          <div className="sales-voucher-editor-heading">
-            <div><h2>{editing.voucherNumber}</h2><span className={`voucher-status ${editing.status.toLowerCase()}`}>{editing.status}</span></div>
+          <div className="sales-voucher-editor-toolbar">
             <button type="button" onClick={() => { setEditing(null); setMessage(null); }} aria-label="Close voucher editor"><X aria-hidden="true" /></button>
           </div>
-          <div className="form-grid sales-voucher-header">
+          <div className="form-grid sales-voucher-header transaction-header-grid cash-sales-voucher-header">
             <label>Voucher Number<input value={editing.voucherNumber} readOnly /></label>
             <label>Voucher Date<input type="date" value={editing.date || ''} onChange={event => updateHeader('date', event.target.value)} required /></label>
             <label>Customer<select value={editing.customerId || ''} onChange={event => updateHeader('customerId', event.target.value)} required>
               <option value="">Select customer...</option>
               {customers.map(customer => <option key={recordKey(customer)} value={recordKey(customer)}>{recordName(customer)}</option>)}
             </select></label>
-            <label>Salesperson / Employee<select value={editing.salespersonId || ''} onChange={event => updateHeader('salespersonId', event.target.value)}>
-              <option value="">Select employee...</option>
-              {employees.map(employee => <option key={recordKey(employee)} value={recordKey(employee)}>{recordName(employee)}</option>)}
-            </select></label>
-            <label>Reference Number<input value={editing.referenceNumber || ''} onChange={event => updateHeader('referenceNumber', event.target.value)} /></label>
             <label>Payment Method<select value={editing.paymentMethod || methods[0] || 'Cash'} onChange={event => updateHeader('paymentMethod', event.target.value)}>
               {methods.map(method => <option key={method} value={method}>{method}</option>)}
             </select></label>
-            <label>Transaction Status<input value={editing.status || 'Draft'} readOnly /></label>
-            <label className="sales-voucher-remarks">Remarks<textarea value={editing.remarks || ''} onChange={event => updateHeader('remarks', event.target.value)} /></label>
+            <label className="remarks-header">Remarks<input type="text" value={editing.remarks || ''} onChange={event => updateHeader('remarks', event.target.value)} /></label>
           </div>
 
-          <div className="sales-voucher-lines-heading">
-            <div><h3>Voucher Items</h3><p>Select registered items, products, or services.</p></div>
-            <button type="button" disabled={editing.id ? !canEdit : !canCreate} onClick={() => setEditing(current => ({ ...current, lines: [...current.lines, newLine()] }))}><Plus aria-hidden="true" /> Add Line</button>
-          </div>
+          <TradeElements
+            disabled={editing.id ? !canEdit : !canCreate}
+            onAddLine={() => setEditing(current => ({ ...current, lines: [...current.lines, newLine()] }))}
+          >
           <div className="table-wrap sales-voucher-lines-wrap">
             <table className="sales-voucher-lines">
-              <thead><tr><th>Item / Product / Service</th><th>Barcode</th><th>Description</th><th>UOM</th><th>Quantity</th><th>Unit Price</th><th>Discount</th><th>Tax %</th><th>Line Total</th><th aria-label="Actions" /></tr></thead>
+              <thead><tr><th>Trade Elements</th><th>Barcode</th><th>Description</th><th>UOM</th><th>Quantity</th><th>Unit Price</th><th>Discount</th><th>Tax %</th><th>Line Total</th><th aria-label="Actions" /></tr></thead>
               <tbody>
                 {editing.lines.map(line => {
                   const amounts = calculateLine(line, decimals);
                   return <tr key={line.id}>
-                    <td><select aria-label="Item, product, or service" value={line.itemKey || ''} onChange={event => selectCatalogItem(line.id, event.target.value)} required>
-                      <option value="">Select...</option>
-                      {catalog.map(item => {
-                        const key = `${item.itemType}:${recordKey(item)}`;
-                        return <option key={key} value={key}>{recordName(item)} ({item.itemType})</option>;
-                      })}
-                    </select></td>
+                    <td><TradeElementSelector
+                      items={catalog}
+                      value={line.itemKey || ''}
+                      ariaLabel="Item, product, or service"
+                      onSelect={item => selectCatalogItem(line.id, item)}
+                    /></td>
                     <td>{line.barcode || '—'}</td>
                     <td><input aria-label="Description" value={line.description || ''} onChange={event => updateLine(line.id, { description: event.target.value })} /></td>
                     <td>{line.uom || '—'}</td>
@@ -490,17 +491,36 @@ export default function SalesVouchers() {
               </tbody>
             </table>
           </div>
+          </TradeElements>
 
           <div className="sales-voucher-footer">
             <div className="sales-voucher-actions">
-              <button type="button" disabled={editing.id ? !canEdit : !canCreate} onClick={() => persistVoucher('Draft')}>Save as Draft</button>
+              <button type="button" disabled={editing.id ? !canEdit : !canCreate} onClick={() => {
+                const error = validateVoucher(editing, data);
+                if (error) { showMessage(error); return; }
+                const employee = getLoggedInEmployee(data);
+                const customer = customers.find(row => recordKey(row) === editing.customerId);
+                setPreview({
+                  ...editing,
+                  customer: recordName(customer),
+                  preparedBy: employee.name,
+                  lines: editing.lines.map(line => ({ ...line, ...calculateLine(line, decimals) })),
+                  grandTotal: displayTotals.total
+                });
+              }}>See Preview</button>
+              <button type="button" disabled={editing.id ? !canEdit : !canCreate} onClick={() => persistVoucher('Draft')}>Save Draft</button>
               <button className="primary" type="button" disabled={!canApprove} onClick={() => persistVoucher('Confirmed')}><Check aria-hidden="true" /> Submit / Confirm</button>
             </div>
             <dl className="sales-voucher-totals">
               <div><dt>Subtotal</dt><dd>{formatCurrency(displayTotals.subtotal)}</dd></div>
               <div><dt>Discount</dt><dd>{formatCurrency(displayTotals.discount)}</dd></div>
               <div><dt>Tax</dt><dd>{formatCurrency(displayTotals.tax)}</dd></div>
-              <div className="total"><dt>Payable</dt><dd>{formatCurrency(displayTotals.total)}</dd></div>
+              <div className="total"><dt>Total</dt><dd>{formatCurrency(displayTotals.total)}</dd></div>
+              <div className="amount-paid-row"><dt>Amount Paid</dt><dd><input aria-label="Amount Paid" type="number" min="0" step="any"
+                value={editing.amountPaid ?? 0}
+                onChange={event => updateHeader('amountPaid', Math.max(0, Number(event.target.value || 0)))}
+              /></dd></div>
+              <div className="exchange-amount-row"><dt>Exchange Amount</dt><dd>{formatCurrency(displayExchangeAmount)}</dd></div>
             </dl>
           </div>
         </section>
@@ -528,27 +548,44 @@ export default function SalesVouchers() {
         </section>
       )}
 
-      {preview && <div className="modal-backdrop sales-voucher-preview-overlay" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setPreview(null); }}>
-        <section className="modal wide sales-voucher-preview" role="dialog" aria-modal="true" aria-labelledby="voucher-preview-title">
-          <div className="sales-voucher-preview-actions"><button type="button" disabled={!canPrint} onClick={() => window.print()}><Printer aria-hidden="true" /> Print Voucher</button><button type="button" onClick={() => setPreview(null)}>Close</button></div>
-          <div className="sales-voucher-preview-brand"><strong>NEXORA</strong><span>Smart Business &amp; Inventory Management System</span></div>
-          <h2 id="voucher-preview-title">Sales Voucher</h2>
-          <dl className="sales-voucher-preview-details">
-            <div><dt>Voucher Number</dt><dd>{preview.voucherNumber}</dd></div>
-            <div><dt>Date</dt><dd>{preview.date}</dd></div>
-            <div><dt>Customer</dt><dd>{preview.customer}</dd></div>
-            <div><dt>Salesperson</dt><dd>{preview.salesperson || '—'}</dd></div>
-            <div><dt>Reference</dt><dd>{preview.referenceNumber || '—'}</dd></div>
-            <div><dt>Payment Method</dt><dd>{preview.paymentMethod}</dd></div>
-          </dl>
-          <div className="table-wrap"><table><thead><tr><th>Item</th><th>Barcode</th><th>UOM</th><th>Qty</th><th>Unit Price</th><th>Discount</th><th>Tax</th><th>Total</th></tr></thead>
-            <tbody>{(preview.lines || []).map(line => <tr key={line.id}><td>{line.itemName}</td><td>{line.barcode || '—'}</td><td>{line.uom}</td><td>{line.quantity}</td><td>{formatCurrency(line.unitPrice)}</td><td>{formatCurrency(line.discount)}</td><td>{formatCurrency(line.taxAmount ?? calculateLine(line, decimals).taxAmount)}</td><td>{formatCurrency(line.lineTotal ?? calculateLine(line, decimals).total)}</td></tr>)}</tbody>
-          </table></div>
-          <div className="sales-voucher-preview-total"><span>Total Payable</span><strong>{formatCurrency(preview.grandTotal ?? totalsFor(preview.lines || [], decimals).total)}</strong></div>
-          {preview.remarks && <p className="sales-voucher-preview-remarks"><b>Remarks:</b> {preview.remarks}</p>}
-          <span className={`voucher-status ${(preview.status || 'Draft').toLowerCase()}`}>{preview.status || 'Draft'}</span>
-        </section>
-      </div>}
+      {preview && <VoucherPreview
+        title="Sales Voucher"
+        voucherNumber={preview.voucherNumber}
+        companyName={data.company?.name}
+        company={data.company}
+        preparedBy={preview.preparedBy}
+        partyLabel="Customer"
+        partyName={preview.customer}
+        fields={[
+          { label: 'Date', value: preview.date },
+          { label: 'Customer', value: preview.customer },
+          { label: 'Payment Method', value: preview.paymentMethod },
+          { label: 'Remarks', value: preview.remarks }
+        ]}
+        columns={[
+          { key: 'itemName', label: 'Trade Element' },
+          { key: 'barcode', label: 'Barcode' },
+          { key: 'uom', label: 'UOM' },
+          { key: 'quantity', label: 'Qty' },
+          { key: 'unitPrice', label: 'Unit Price', render: line => formatCurrency(line.unitPrice) },
+          { key: 'discount', label: 'Discount', render: line => formatCurrency(line.discount) },
+          { key: 'taxAmount', label: 'Tax', render: line => formatCurrency(line.taxAmount ?? calculateLine(line, decimals).taxAmount) },
+          { key: 'lineTotal', label: 'Total', render: line => formatCurrency(line.lineTotal ?? calculateLine(line, decimals).total) }
+        ]}
+        lines={preview.lines || []}
+        total={preview.grandTotal ?? totalsFor(preview.lines || [], decimals).total}
+        summary={[
+          { label: 'Subtotal', value: formatCurrency(preview.subtotal ?? totalsFor(preview.lines || [], decimals).subtotal) },
+          { label: 'Discount', value: formatCurrency(preview.discountTotal ?? totalsFor(preview.lines || [], decimals).discount) },
+          { label: 'Tax', value: formatCurrency(preview.taxTotal ?? totalsFor(preview.lines || [], decimals).tax) },
+          { label: 'Total', value: formatCurrency(preview.grandTotal ?? totalsFor(preview.lines || [], decimals).total), emphasized: true },
+          { label: 'Amount Paid', value: formatCurrency(preview.amountPaid ?? 0) },
+          { label: 'Exchange Amount', value: formatCurrency(preview.exchangeAmount ?? Math.max(0, (preview.amountPaid ?? 0) - (preview.grandTotal ?? 0))), emphasized: true }
+        ]}
+        formatCurrency={formatCurrency}
+        onClose={() => setPreview(null)}
+        canPrint={canPrint}
+      />}
     </div>
   );
 }

@@ -1,0 +1,27 @@
+.erp-report-page{max-width:100%}
+.erp-report-filters{margin-bottom:14px;padding:12px;background:#fff;border:1px solid #dde3ea;border-radius:8px}
+.erp-report-filter-grid{display:grid;grid-template-columns:repeat(6,minmax(120px,1fr));gap:8px}
+.erp-report-field{display:flex;flex-direction:column;gap:4px;color:#526174;font-size:12px;font-weight:700}
+.erp-report-field input,.erp-report-field select{height:38px;border:1px solid #d6dde7;border-radius:5px;background:#fff;color:#1c2a3a}
+.erp-report-filter-actions{display:flex;align-items:end;gap:8px;margin-top:10px}
+.erp-report-search{flex:1;height:38px}
+.erp-report-kpis{display:grid;grid-template-columns:repeat(5,minmax(140px,1fr));gap:8px;margin-bottom:14px}
+.erp-report-kpis>div{min-width:0;padding:12px 14px;background:#fff;border:1px solid #dde3ea;border-left:3px solid #1d3557;border-radius:7px}
+.erp-report-kpis span{display:block;margin-bottom:5px;color:#68758a;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+.erp-report-kpis strong{display:block;overflow:hidden;color:#17293c;font-size:17px;text-overflow:ellipsis;white-space:nowrap}
+.erp-report-charts{display:grid;grid-template-columns:minmax(260px,.75fr) minmax(340px,1.25fr);gap:10px;margin-bottom:14px}
+.erp-report-chart-card{height:230px;padding:10px 12px;background:#fff;border:1px solid #dde3ea;border-radius:8px}
+.erp-report-chart-card h2{margin:0 0 6px;font-size:13px;color:#26384b}
+.erp-report-chart{height:185px}
+.erp-report-table-panel{padding:0!important;overflow:hidden}
+.erp-report-table-wrap{overflow:auto}
+.erp-report-table{width:100%;border-collapse:collapse}
+.erp-report-table th{position:sticky;top:0;background:#eef2f6;border-bottom:1px solid #d4dde7}
+.erp-report-table th button{width:100%;border:0;background:transparent;text-align:left;color:#26384b;font-size:11px;font-weight:800;text-transform:uppercase}
+.erp-report-table td,.erp-report-table th{padding:8px 10px;border-right:1px solid #edf0f4}
+.erp-report-table tbody tr:nth-child(even){background:#fafbfc}
+.erp-report-footer{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-top:1px solid #dde3ea;color:#68758a;font-size:12px}
+.erp-layout-financial .erp-report-kpis,.erp-layout-statement .erp-report-kpis{grid-template-columns:repeat(4,minmax(140px,1fr))}
+.erp-layout-financial .erp-report-table tbody tr:last-child,.erp-layout-statement .erp-report-table tbody tr:last-child{background:#eef2f6;font-weight:800}
+@media(max-width:1100px){.erp-report-filter-grid{grid-template-columns:repeat(3,minmax(120px,1fr))}.erp-report-kpis{grid-template-columns:repeat(3,minmax(130px,1fr))}.erp-report-charts{grid-template-columns:1fr}}
+@media(max-width:720px){.erp-report-filter-grid,.erp-report-kpis{grid-template-columns:1fr}.erp-report-filter-actions{align-items:stretch;flex-direction:column}.erp-report-search{width:100%}.erp-report-chart-card{height:210px}.erp-report-charts{grid-template-columns:1fr}}

@@ -2,11 +2,16 @@ import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import Layout from './layouts/Layout';
 import ModuleErrorBoundary from './components/ModuleErrorBoundary';
-import SuperAdmin, { SuperAdminLogin } from './pages/SuperAdmin';
 import {
   ACCESS_CONTROL_EVENT, COMPANY_PREFERENCES_EVENT, endSession, getCompanyPreferences, getSession,
-  hasPermission, initializeData
+  hasPermission, initializeDataAsync
 } from './services/storage';
+
+let startupInitialization = null;
+function ensureStartupInitialization() {
+  if (!startupInitialization) startupInitialization = initializeDataAsync();
+  return startupInitialization;
+}
 
 const Login = lazy(() => import('./pages/Login'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
@@ -15,6 +20,11 @@ const ActivityLog = lazy(() => import('./pages/ActivityLog'));
 const Security = lazy(() => import('./pages/Security'));
 const SystemSettings = lazy(() => import('./pages/SystemSettings'));
 const GenericModule = lazy(() => import('./pages/GenericModule'));
+const SuperAdmin = lazy(() => import('./pages/SuperAdmin'));
+const SuperAdminLogin = lazy(async () => {
+  const module = await import('./pages/SuperAdmin');
+  return { default: module.SuperAdminLogin };
+});
 
 function AsyncPage({ children, label = 'page' }) {
   return <ModuleErrorBoundary>
@@ -52,8 +62,14 @@ export default function App() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    const initializedData = initializeData();
-    setCompanyPreferences(getCompanyPreferences(initializedData));
+    let active = true;
+    ensureStartupInitialization()
+      .then(initializedData => {
+        if (active) setCompanyPreferences(getCompanyPreferences(initializedData));
+      })
+      .catch(() => {
+        if (active) setCompanyPreferences(getCompanyPreferences());
+      });
     const refreshPreferences = () => setCompanyPreferences(getCompanyPreferences());
     const refreshAccess = () => setAccessRevision(revision => revision + 1);
     window.addEventListener(COMPANY_PREFERENCES_EVENT, refreshPreferences);
@@ -61,6 +77,7 @@ export default function App() {
     window.addEventListener('storage', refreshPreferences);
     window.addEventListener('storage', refreshAccess);
     return () => {
+      active = false;
       window.removeEventListener(COMPANY_PREFERENCES_EVENT, refreshPreferences);
       window.removeEventListener(ACCESS_CONTROL_EVENT, refreshAccess);
       window.removeEventListener('storage', refreshPreferences);

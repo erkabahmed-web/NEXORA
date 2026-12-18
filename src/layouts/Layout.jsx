@@ -29,7 +29,7 @@ const menu = [
   ]},
   { title: 'Business Operations', icon: 'operations', children: [
     { title: 'Sales', icon: 'sales', items: [
-      ['Prepare Vouchers', 'sales-vouchers'], ['Cash Sales', 'cash-sales'], ['Credit Sales', 'credit-sales'], ['Sales Adjustment', 'sales-adjustment'], ['Sales Return', 'sales-return']
+      ['Cash Sales', 'cash-sales'], ['Credit Sales', 'credit-sales'], ['Sales Adjustment', 'sales-adjustment'], ['Sales Return', 'sales-return']
     ]},
     { title: 'Inventory', icon: 'inventory', items: [
       ['Purchase Order', 'purchase-order'], ['Goods Receiving', 'goods-receiving'], ['Store Request', 'store-request'], ['Store Issue', 'store-issue'],
@@ -37,11 +37,35 @@ const menu = [
     ]}
   ]},
   { title: 'Reports', icon: 'reports', children: [
+    { title: 'Management Reports', icon: 'reports', items: [
+      ['Executive Dashboard', 'report-executive-dashboard'],
+      ['Consolidated Business Performance', 'report-consolidated-business-performance']
+    ]},
     { title: 'Sales Reports', icon: 'sales-report', items: [
-      ['Sales Management System Report', 'report-sales-management']
+      ['Sales Performance Report', 'report-sales-performance'],
+      ['Sales Transaction Report', 'report-sales-transactions'],
+      ['Customer Receivables & Collections', 'report-sales-receivables']
+    ]},
+    { title: 'Purchase Reports', icon: 'inventory-report', items: [
+      ['Purchase Performance Report', 'report-purchase-performance'],
+      ['Purchase Transaction Report', 'report-purchase-transactions'],
+      ['Supplier Payables & Payments', 'report-supplier-payables']
     ]},
     { title: 'Inventory Reports', icon: 'inventory-report', items: [
-      ['Stock Transactions', 'report-stock-transactions'], ['Stocks Report', 'report-stocks']
+      ['Stock Position Report', 'report-stock-position'],
+      ['Stock Movement Report', 'report-stock-movement'],
+      ['Inventory Valuation Report', 'report-inventory-valuation'],
+      ['Stock Control Report', 'report-stock-control']
+    ]},
+    { title: 'Financial Reports', icon: 'reports', items: [
+      ['Cash & Bank Report', 'report-cash-bank'],
+      ['Income & Expense Report', 'report-income-expense'],
+      ['Profit & Loss Statement', 'report-profit-loss'],
+      ['Balance Sheet', 'report-balance-sheet']
+    ]},
+    { title: 'Account Statements', icon: 'customer', items: [
+      ['Customer Account Statement', 'report-customer-statement'],
+      ['Supplier Account Statement', 'report-supplier-statement']
     ]}
   ]}
 ];
@@ -87,8 +111,6 @@ export default function Layout({ session, onLogout, companyPreferences, accessRe
   const ethiopianLabel = `${ethiopianToday.day} ${ethiopianMonths[ethiopianToday.month - 1]} ${ethiopianToday.year}`;
 
   useEffect(() => {
-    refreshNotifications();
-    setLiveData(getData());
     const moduleKey = location.pathname.split('/').pop();
     setMiscSelected(moduleKey.startsWith('misc-'));
     if (location.pathname.startsWith('/settings/')) {
@@ -98,6 +120,11 @@ export default function Layout({ session, onLogout, companyPreferences, accessRe
       setOpen(current => ({ ...current, c0: true, 'c0-2': true }));
     }
   }, [location.pathname]);
+
+  useEffect(() => {
+    refreshNotifications();
+    setLiveData(getData());
+  }, []);
 
   useEffect(() => {
     const refreshFromOtherTab = event => {
@@ -304,6 +331,9 @@ const sidebarIcons = {
   'goods-receiving': Package, 'store-request': ListChecks, 'store-issue': Package,
   'store-transfer': Workflow, 'store-return': Workflow, 'stock-adjustment': Settings2,
   'item-consumption': Package, 'report-sales-management': BarChart3, 'report-stock-transactions': ListChecks,
+  'report-sales-performance': BarChart3, 'report-sales-transactions': ReceiptText, 'report-sales-receivables': CreditCard,
+  'report-inventory': Package, 'report-purchase': ShoppingCart, 'report-financial': CircleDollarSign,
+  'report-customer': UsersRound, 'report-supplier': Building2, 'report-employee': UserRound, 'report-business': BarChart3,
   'report-stocks': Package
 };
 

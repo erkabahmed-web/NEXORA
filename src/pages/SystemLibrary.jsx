@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { ScanBarcode } from 'lucide-react';
-import { getActiveDepartments, getData, getSession, generateReferenceNumber, hasPermission, logActivity, saveData, updateData } from '../services/storage';
+import { getActiveDepartments, getData, getSession, generateBusinessId, generateReferenceNumber, hasPermission, logActivity, saveData, updateData } from '../services/storage';
 
 const libraryKeys = ['item', 'product', 'service', 'employee', 'customer', 'supplier'];
 
@@ -55,9 +55,10 @@ const defaultCategories = {
   supplier: ['Local Supplier', 'International Supplier', 'Manufacturer', 'Distributor', 'Wholesaler', 'Service Supplier']
 };
 
-const tabs = ['Property', 'ID Setting', 'Workflow', 'Category', 'Field Format'];
+const tabs = ['Property', 'Category'];
 
-function makeId(prefix, setting) {
+function makeId(prefix, setting, section) {
+  if (section) return generateBusinessId(prefix, section);
   const start = Number(setting?.startingNumber || 1);
   const digits = Number(setting?.digits || 5);
   const separator = setting?.separator ?? '-';
@@ -140,11 +141,11 @@ export default function SystemLibrary({ moduleKey }) {
     manage: hasPermission(currentUsername, moduleKey, 'manage'),
     configure: hasPermission(currentUsername, moduleKey, 'configure')
   };
-  const visibleTabs = workflow.configure ? tabs : [];
+  const visibleTabs = tabs;
   const fieldFormats = moduleData.fieldFormats || { code: { visible: true, width: 110, align: 'left', search: true, format: 'Text' }, name: { visible: true, width: 180, align: 'left', search: true, format: 'Text' }, category: { visible: true, width: 130, align: 'left', search: true, format: 'Text' }, state: { visible: true, width: 90, align: 'center', search: true, format: 'Text' } };
 
   const persistModule = (patch) => {
-    const configurationKeys = ['property', 'idSetting', 'workflow', 'fieldFormats', 'categories'];
+    const configurationKeys = ['property', 'categories'];
     if (configurationKeys.some(key => Object.prototype.hasOwnProperty.call(patch, key)) && !workflow.configure) {
       setMessage('You do not have permission to configure this module.');
       return false;
@@ -168,7 +169,7 @@ export default function SystemLibrary({ moduleKey }) {
     if (idSetting.mode === 'Manual') {
       setEditing({ ...defaults, code: '' });
     } else {
-      setEditing({ ...defaults, code: makeId(idSetting.prefix, idSetting) });
+      setEditing({ ...defaults, code: makeId(idSetting.prefix, idSetting, definition.section) });
     }
   };
   const openNewRecord = () => {
@@ -200,7 +201,8 @@ export default function SystemLibrary({ moduleKey }) {
     const form = Object.fromEntries(new FormData(event.currentTarget).entries());
     const wasExisting = Boolean(editing?.id);
     let record = normalizedRecord({ ...editing, ...form, partyType });
-    if (!record.code) record.code = makeId(idSetting.prefix, idSetting);
+    if (!record.code) record.code = makeId(idSetting.prefix, idSetting, definition.section);
+    record.companyId = getSession()?.companyId || getData().company?.companyId || 'NXR-0001';
     if (moduleKey === 'employee') {
       record.username = String(record.username || '').trim();
       const users = getData().users || [];
@@ -238,7 +240,7 @@ export default function SystemLibrary({ moduleKey }) {
       });
       if (duplicate) { setMessage('Duplicate name is not allowed.'); return; }
     }
-    record.id = record.id || generateReferenceNumber(definition.prefix);
+    record.id = record.id || record.code || generateBusinessId(definition.prefix, definition.section);
     record.reference = record.reference || record.code;
     record.date = record.date || record.registrationDate || new Date().toISOString().slice(0, 10);
     updateData(definition.section, list => {
@@ -1057,29 +1059,7 @@ export default function SystemLibrary({ moduleKey }) {
     {renderField('requiredFields', 'Required Fields')}
   </div><div className="form-actions"><button type="button" disabled={!workflow.configure} onClick={() => persistModule({ property: { allowDuplicateName: false, categoryDepth: 3, defaultState: 'Active', defaultTax: 'VAT 15%', maintainCase: 'Original', defaultDocument: 'Standard', defaultUOM: 'Piece', requiredFields: 'Name, Category, State' } })}>Reset to Default</button><button className="primary" disabled={!workflow.configure}>Save</button></div></form>;
 
-  const renderId = () => <form className="library-form" onSubmit={event => { event.preventDefault(); if (!workflow.configure) return; const form = Object.fromEntries(new FormData(event.currentTarget).entries()); if (persistModule({ idSetting: { ...form, startingNumber: Number(form.startingNumber), digits: Number(form.digits) } })) setMessage('ID settings saved.'); }}><div className="form-grid">
-    {renderField('prefix', 'ID Prefix')}
-    {renderField('startingNumber', 'Starting Number', 'number')}
-    {renderField('digits', 'Number of Digits', 'number')}
-    {renderField('separator', 'Separator')}
-    {renderField('mode', 'Generation Mode', 'select', ['Automatic', 'Manual'])}
-  </div><div className="id-preview"><span>Preview</span><b>{makeId(idSetting.prefix, idSetting)}</b></div><div className="form-actions"><button type="button" disabled={!workflow.configure} onClick={() => persistModule({ idSetting: { prefix: definition.prefix, startingNumber: 1, digits: 5, separator: '-', mode: 'Automatic' } })}>Reset Sequence</button><button className="primary" disabled={!workflow.configure}>Save Settings</button></div></form>;
-
-  const renderWorkflow = () => <form className="library-form" onSubmit={event => { event.preventDefault(); if (!workflow.configure) return; const form = Object.fromEntries(new FormData(event.currentTarget).entries()); const next = { user: form.user, role: form.role, view: !!form.view, create: !!form.create, edit: !!form.edit, delete: !!form.delete, approve: !!form.approve, export: !!form.export, print: !!form.print }; if (persistModule({ workflow: next })) setMessage('Workflow permissions saved.'); }}><div className="form-grid">
-    {renderField('user', 'User', 'select', ['SYSTEM ADMIN', ...(data.users || []).map(user => user.username)])}
-    {renderField('role', 'Role', 'select', ['System Administrator', 'Manager', 'Sales Staff', 'Store Staff', 'Employee'])}
-  </div><div className="permission-grid">{['view', 'create', 'edit', 'delete', 'approve', 'export', 'print'].map(permission => <label key={permission}><input name={permission} type="checkbox" disabled={!workflow.configure} defaultChecked={workflow[permission]} />{permission[0].toUpperCase() + permission.slice(1)}</label>)}</div><div className="form-actions"><button type="button" disabled={!workflow.configure} onClick={() => persistModule({ workflow: { user: 'SYSTEM ADMIN', role: 'System Administrator', view: true, create: true, edit: true, delete: true, approve: true, export: true, print: true } })}>Reset Permissions</button><button className="primary" disabled={!workflow.configure}>Save Changes</button></div></form>;
-
   const renderCategory = () => <CategoryManager moduleKey={moduleKey} categories={categories} onChange={next => persistModule({ categories: next })} />;
-
-  const renderFieldFormat = () => <form className="library-form" onSubmit={event => { event.preventDefault(); persistModule({ fieldFormats }); setMessage('Field layout saved. Document browser updated.'); }}><div className="table-wrap"><table><thead><tr><th>Column</th><th>Visible</th><th>Width</th><th>Alignment</th><th>Display Format</th><th>Search</th></tr></thead><tbody>{Object.keys(fieldFormats).map(key => <tr key={key}>
-    <td>{key.replace(/([A-Z])/g, ' $1').replace(/^./, char => char.toUpperCase())}</td>
-    <td><input type="checkbox" disabled={!workflow.configure} checked={fieldFormats[key].visible} onChange={event => persistModule({ fieldFormats: { ...fieldFormats, [key]: { ...fieldFormats[key], visible: event.target.checked } } })} /></td>
-    <td><input type="number" disabled={!workflow.configure} value={fieldFormats[key].width} onChange={event => persistModule({ fieldFormats: { ...fieldFormats, [key]: { ...fieldFormats[key], width: Number(event.target.value) } } })} /></td>
-    <td><select disabled={!workflow.configure} value={fieldFormats[key].align} onChange={event => persistModule({ fieldFormats: { ...fieldFormats, [key]: { ...fieldFormats[key], align: event.target.value } } })}><option>left</option><option>center</option><option>right</option></select></td>
-    <td><select disabled={!workflow.configure} value={fieldFormats[key].format} onChange={event => persistModule({ fieldFormats: { ...fieldFormats, [key]: { ...fieldFormats[key], format: event.target.value } } })}><option>Text</option><option>Date</option><option>Number</option><option>Currency</option></select></td>
-    <td><input type="checkbox" disabled={!workflow.configure} checked={fieldFormats[key].search} onChange={event => persistModule({ fieldFormats: { ...fieldFormats, [key]: { ...fieldFormats[key], search: event.target.checked } } })} /></td>
-  </tr>)}</tbody></table></div><div className="form-actions"><button type="button" disabled={!workflow.configure} onClick={() => persistModule({ fieldFormats: { code: { visible: true, width: 110, align: 'left', search: true, format: 'Text' }, name: { visible: true, width: 180, align: 'left', search: true, format: 'Text' }, category: { visible: true, width: 130, align: 'left', search: true, format: 'Text' }, state: { visible: true, width: 90, align: 'center', search: true, format: 'Text' } } })}>Reset to Default</button><button className="primary" disabled={!workflow.configure}>Save Layout</button></div></form>;
 
   return <div className="system-library">
     <div className="page-heading">
@@ -1094,10 +1074,7 @@ export default function SystemLibrary({ moduleKey }) {
     {mainTab === 'Entry' && renderEntryForm()}
     {mainTab === 'Window' && renderDocument()}
     {mainTab === 'Property' && renderProperty()}
-    {mainTab === 'ID Setting' && renderId()}
-    {mainTab === 'Workflow' && renderWorkflow()}
     {mainTab === 'Category' && renderCategory()}
-    {mainTab === 'Field Format' && renderFieldFormat()}
     {viewingRecord && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setViewingRecord(null); }}>
       <section className="modal wide library-record-modal" role="dialog" aria-modal="true" aria-labelledby="library-record-title">
         <div className="modal-head"><div><h2 id="library-record-title">{definition.title} Details</h2><p>{viewingRecord.code || viewingRecord.id}</p></div><button type="button" aria-label="Close record details" onClick={() => setViewingRecord(null)}>×</button></div>
@@ -1116,13 +1093,13 @@ function CategoryManager({ moduleKey, categories, onChange }) {
   const save = event => {
     event.preventDefault();
     if (!form.name) return;
-    const row = { ...form, id: editingId || generateReferenceNumber(`${moduleKey.toUpperCase()}-CAT`), createdDate: new Date().toISOString().slice(0, 10) };
+    const row = { ...form, id: editingId || generateBusinessId(`${moduleKey.toUpperCase()}-CAT`, `${moduleKey}Categories`), createdDate: new Date().toISOString().slice(0, 10) };
     const next = editingId ? categories.map(category => category.id === editingId ? row : category) : [row, ...categories];
     onChange(next);
     setForm({ code: '', name: '', parent: '', description: '', state: 'Active' });
     setEditingId('');
   };
-  return <section className="library-section"><form className="library-form" onSubmit={save}><div className="form-grid">
+  return <section className="library-section category-manager"><form className="library-form category-manager-form" onSubmit={save}><div className="form-grid category-form-grid">
     <label>Category Code<input value={form.code} onChange={event => setForm({ ...form, code: event.target.value })} /></label>
     <label>Category Name<input required value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} /></label>
     <label>Parent Category<select value={form.parent} onChange={event => setForm({ ...form, parent: event.target.value })}><option value="">No parent</option>{categories.map(category => <option key={category.id} value={category.name}>{category.name}</option>)}</select></label>

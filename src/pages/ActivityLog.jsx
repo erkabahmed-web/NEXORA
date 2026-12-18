@@ -1,8 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { getData, getSession, hasPermission } from '../services/storage';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
 
 export default function ActivityLog({ title = 'Activity Log', moduleId = 'activity-log' }) {
   const data = getData();
@@ -17,11 +14,13 @@ export default function ActivityLog({ title = 'Activity Log', moduleId = 'activi
   const [status, setStatus] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [page, setPage] = useState(1);
+  const pageSize = 50;
 
   const usersByName = new Map((data.users || []).map(account => [account.username?.toLowerCase(), account]));
   const employeesByUsername = new Map((data.employees || []).filter(employee => employee.username)
     .map(employee => [employee.username.toLowerCase(), employee]));
-  const normalizedRows = (data.activities || []).map(row => {
+  const normalizedRows = useMemo(() => (data.activities || []).map(row => {
     const account = usersByName.get(String(row.username || '').toLowerCase());
     const employee = employeesByUsername.get(String(row.username || '').toLowerCase());
     return {
@@ -30,7 +29,7 @@ export default function ActivityLog({ title = 'Activity Log', moduleId = 'activi
       department: row.department || account?.department || employee?.department || '—',
       status: row.status || 'Success'
     };
-  });
+  }), [data.activities, data.users, data.employees]);
   const rows = useMemo(() => normalizedRows.filter(row => {
     const queryMatch = !search || JSON.stringify(row).toLowerCase().includes(search.toLowerCase());
     return queryMatch
@@ -42,15 +41,27 @@ export default function ActivityLog({ title = 'Activity Log', moduleId = 'activi
       && (!from || row.date >= from)
       && (!to || row.date <= to);
   }), [normalizedRows, search, user, department, module, action, status, from, to]);
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+  const safePage = Math.min(page, pageCount);
+  const visibleRows = rows.slice((safePage - 1) * pageSize, safePage * pageSize);
 
-  const exportExcel = () => {
+  useEffect(() => {
+    setPage(1);
+  }, [search, user, department, module, action, status, from, to]);
+
+  const exportExcel = async () => {
     if (!canExport) return;
+    const XLSX = await import('xlsx');
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Activity Log');
     XLSX.writeFile(wb, 'activity-log.xlsx');
   };
-  const exportPdf = () => {
+  const exportPdf = async () => {
     if (!canExport) return;
+    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+      import('jspdf'),
+      import('jspdf-autotable')
+    ]);
     const doc = new jsPDF();
     doc.text(`NEXORA ${title}`, 14, 16);
     autoTable(doc, {
@@ -80,8 +91,9 @@ export default function ActivityLog({ title = 'Activity Log', moduleId = 'activi
         <label>To<input type="date" value={to} onChange={event => setTo(event.target.value)} /></label>
       </div>
       <div className="table-wrap"><table><thead><tr><th>User</th><th>Department</th><th>Activity</th><th>Module</th><th>Action</th><th>Date</th><th>Time</th><th>Status</th></tr></thead><tbody>
-        {rows.map(row => <tr key={row.id}><td>{row.employeeName}<small className="access-secondary">{row.username}</small></td><td>{row.department}</td><td>{row.description}</td><td>{row.moduleName}</td><td>{row.action}</td><td>{row.date}</td><td>{row.time}</td><td>{row.status}</td></tr>)}
+        {visibleRows.map(row => <tr key={row.id}><td>{row.employeeName}<small className="access-secondary">{row.username}</small></td><td>{row.department}</td><td>{row.description}</td><td>{row.moduleName}</td><td>{row.action}</td><td>{row.date}</td><td>{row.time}</td><td>{row.status}</td></tr>)}
       </tbody></table>{!rows.length && <div className="empty">No activities found</div>}</div>
+      {rows.length > 0 && <div className="pagination"><button disabled={safePage === 1} onClick={() => setPage(safePage - 1)}>Previous</button><span>Page {safePage} of {pageCount}</span><button disabled={safePage === pageCount} onClick={() => setPage(safePage + 1)}>Next</button></div>}
     </section>
   </div>;
 }

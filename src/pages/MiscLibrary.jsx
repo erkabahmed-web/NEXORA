@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { generateReferenceNumber, getData, getSession, hasPermission, logActivity, saveData } from '../services/storage';
+import { generateBusinessId, generateReferenceNumber, getData, getSession, hasPermission, logActivity, saveData } from '../services/storage';
 
 const activeStates = ['Active', 'Inactive'];
 
@@ -244,7 +244,7 @@ export default function MiscLibrary({ moduleKey }) {
     if (!canCreate) { setMessage({ type: 'error', text: 'You do not have Create permission.' }); return; }
     const defaults = { status: definition.statuses?.[0] || 'Active' };
     if (moduleKey === 'misc-store') defaults.code = getNextStoreId(records);
-    if (moduleKey === 'misc-unit-of-measurement') defaults.code = generateReferenceNumber(definition.prefix);
+    if (moduleKey === 'misc-unit-of-measurement') defaults.code = generateBusinessId(definition.prefix, moduleKey);
     if (definition.fields.some(field => field.key === 'decimalPlaces')) defaults.decimalPlaces = 2;
     setEditing(defaults);
     setMessage(null);
@@ -261,7 +261,8 @@ export default function MiscLibrary({ moduleKey }) {
     const record = {
       ...editing,
       ...form,
-      id: editing.id || (moduleKey === 'misc-store' ? form.code : generateReferenceNumber(definition.prefix)),
+      id: editing.id || (moduleKey === 'misc-store' ? form.code : generateBusinessId(definition.prefix, moduleKey)),
+      companyId: editing.companyId || getSession()?.companyId || getData().company?.companyId || 'NXR-0001',
       status: form.status || 'Active',
       isBaseCurrency: moduleKey === 'misc-currency' ? form.isBaseCurrency === 'on' : editing.isBaseCurrency
     };

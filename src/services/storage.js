@@ -4,6 +4,178 @@ export const SUPER_ADMIN_CREDENTIALS_KEY = 'nexora_super_admin';
 export const COMPANY_PREFERENCES_EVENT = 'nexora:company-preferences-updated';
 export const ACCESS_CONTROL_EVENT = 'nexora:access-control-updated';
 
+const IDB_DATABASE = 'nexora-large-data';
+const IDB_STORE = 'blobs';
+const IDB_PREFIX = 'nexora-idb://';
+const lastSavedValues = new Map();
+const resolvedDataCache = new Map();
+
+function safeJsonStringify(value) {
+  try {
+    const json = JSON.stringify(value);
+    return typeof json === 'string' ? json : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeParseJson(value, fallback = null) {
+  if (!value) return fallback;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function safeLocalStorageGet(key) {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function stableStorageValue(value) {
+  const json = safeJsonStringify(value);
+  if (!json) return '';
+  let hash = 2166136261;
+  for (let index = 0; index < json.length; index += 1) {
+    hash ^= json.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${json.length}:${hash >>> 0}`;
+}
+
+function safeLocalStorageSet(key, value) {
+  if (!value || typeof localStorage === 'undefined') {
+    return { ok: false, reason: 'Storage is unavailable.' };
+  }
+  if (lastSavedValues.has(key) && lastSavedValues.get(key) === value) {
+    return { ok: true, unchanged: true };
+  }
+  try {
+    localStorage.setItem(key, value);
+    lastSavedValues.set(key, value);
+    return { ok: true, unchanged: false };
+  } catch (error) {
+    return {
+      ok: false,
+      unchanged: false,
+      reason: error?.name === 'QuotaExceededError'
+        ? 'Browser storage quota exceeded. Existing saved data was preserved.'
+        : 'Browser storage write failed. Existing saved data was preserved.',
+      error
+    };
+  }
+}
+
+function openBlobDatabase() {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  return new Promise(resolve => {
+    const request = indexedDB.open(IDB_DATABASE, 1);
+    request.onupgradeneeded = () => {
+      const database = request.result;
+      if (!database.objectStoreNames.contains(IDB_STORE)) database.createObjectStore(IDB_STORE);
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => resolve(null);
+  });
+}
+
+async function putBlob(id, dataUrl) {
+  const database = await openBlobDatabase();
+  if (!database) return false;
+  try {
+    const blob = await (await fetch(dataUrl)).blob();
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction(IDB_STORE, 'readwrite');
+      transaction.objectStore(IDB_STORE).put(blob, id);
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    });
+    database.close();
+    return true;
+  } catch {
+    database.close();
+    return false;
+  }
+}
+
+async function getBlob(id) {
+  const database = await openBlobDatabase();
+  if (!database) return null;
+  try {
+    const blob = await new Promise((resolve, reject) => {
+      const transaction = database.transaction(IDB_STORE, 'readonly');
+      const request = transaction.objectStore(IDB_STORE).get(id);
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => reject(request.error);
+    });
+    database.close();
+    if (!blob) return null;
+    return await new Promise(resolve => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    database.close();
+    return null;
+  }
+}
+
+function blobReferenceId(dataUrl) {
+  let hash = 2166136261;
+  for (let index = 0; index < dataUrl.length; index += 1) {
+    hash ^= dataUrl.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `nexora-${(hash >>> 0).toString(16)}-${dataUrl.length}`;
+}
+
+async function prepareStoredValue(value) {
+  if (typeof value === 'string') {
+    if (value.startsWith(IDB_PREFIX)) return value;
+    if (/^data:(image|application\/pdf|application\/octet-stream)/i.test(value)) {
+      const id = blobReferenceId(value);
+      if (await putBlob(id, value)) return `${IDB_PREFIX}${id}`;
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const prepared = [];
+    for (const item of value) prepared.push(await prepareStoredValue(item));
+    return prepared;
+  }
+  if (value && typeof value === 'object') {
+    const prepared = {};
+    for (const [key, item] of Object.entries(value)) prepared[key] = await prepareStoredValue(item);
+    return prepared;
+  }
+  return value;
+}
+
+async function resolveStoredValue(value) {
+  if (typeof value === 'string' && value.startsWith(IDB_PREFIX)) {
+    return await getBlob(value.slice(IDB_PREFIX.length)) || value;
+  }
+  if (Array.isArray(value)) {
+    const resolved = [];
+    for (const item of value) resolved.push(await resolveStoredValue(item));
+    return resolved;
+  }
+  if (value && typeof value === 'object') {
+    const resolved = {};
+    for (const [key, item] of Object.entries(value)) resolved[key] = await resolveStoredValue(item);
+    return resolved;
+  }
+  return value;
+}
+
 export const companyPreferenceModules = {
   tradeElements: [
     { id: 'item', name: 'Item', category: 'Trade Elements', description: 'Manage inventory items, stock thresholds, and item details.' },
@@ -86,8 +258,24 @@ export const accessControlCategories = [
     ['store-return', 'Store Return'], ['stock-adjustment', 'Stock Adjustment'], ['item-consumption', 'Item Consumption']
   ]},
   { id: 'reports', title: 'Reports', modules: [
-    ['report-sales-management', 'Sales Management Report'], ['report-stock-transactions', 'Stock Transactions Report'],
-    ['report-stocks', 'Stocks Report']
+    ['report-executive-dashboard', 'Executive Dashboard'],
+    ['report-consolidated-business-performance', 'Consolidated Business Performance Report'],
+    ['report-sales-performance', 'Sales Performance Report'],
+    ['report-sales-transactions', 'Sales Transaction Report'],
+    ['report-sales-receivables', 'Customer Receivables & Collections Report'],
+    ['report-purchase-performance', 'Purchase Performance Report'],
+    ['report-purchase-transactions', 'Purchase Transaction Report'],
+    ['report-supplier-payables', 'Supplier Payables & Payments Report'],
+    ['report-stock-position', 'Stock Position Report'],
+    ['report-stock-movement', 'Stock Movement Report'],
+    ['report-inventory-valuation', 'Inventory Valuation Report'],
+    ['report-stock-control', 'Stock Control Report'],
+    ['report-cash-bank', 'Cash & Bank Report'],
+    ['report-income-expense', 'Income & Expense Report'],
+    ['report-profit-loss', 'Profit & Loss Statement'],
+    ['report-balance-sheet', 'Balance Sheet'],
+    ['report-customer-statement', 'Customer Account Statement'],
+    ['report-supplier-statement', 'Supplier Account Statement']
   ]}
 ];
 
@@ -126,15 +314,15 @@ function defaultRolePermissions(name) {
   const matrix = createPermissionMatrix(false);
   const modules = new Set(permissionModules.map(module => module.id));
   const groups = {
-    'General Manager': ['dashboard', 'calendar', 'activity-log', 'item', 'product', 'service', 'employee', 'customer', 'supplier', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption', 'report-sales-management', 'report-stock-transactions', 'report-stocks'],
-    'Finance Manager': ['dashboard', 'calendar', 'activity-log', 'customer', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'report-sales-management'],
-    Accountant: ['dashboard', 'calendar', 'customer', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'report-sales-management'],
-    'Sales Manager': ['dashboard', 'calendar', 'item', 'product', 'service', 'customer', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'report-sales-management'],
+    'General Manager': ['dashboard', 'calendar', 'activity-log', 'item', 'product', 'service', 'employee', 'customer', 'supplier', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption', 'report-sales-performance', 'report-sales-transactions', 'report-sales-receivables', 'report-inventory', 'report-purchase', 'report-financial', 'report-customer', 'report-supplier', 'report-employee', 'report-business', 'report-stock-transactions', 'report-stocks'],
+    'Finance Manager': ['dashboard', 'calendar', 'activity-log', 'customer', 'supplier', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'report-sales-performance', 'report-sales-transactions', 'report-sales-receivables', 'report-purchase', 'report-financial', 'report-customer', 'report-supplier', 'report-business'],
+    Accountant: ['dashboard', 'calendar', 'customer', 'supplier', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'report-sales-performance', 'report-sales-transactions', 'report-sales-receivables', 'report-purchase', 'report-financial', 'report-customer', 'report-supplier'],
+    'Sales Manager': ['dashboard', 'calendar', 'item', 'product', 'service', 'customer', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'report-sales-performance', 'report-sales-transactions', 'report-sales-receivables', 'report-customer', 'report-business'],
     'Sales Officer': ['dashboard', 'customer', 'item', 'product', 'service', 'sales-vouchers', 'cash-sales', 'credit-sales'],
-    'Inventory Manager': ['dashboard', 'calendar', 'item', 'product', 'supplier', 'misc-store', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption', 'report-stock-transactions', 'report-stocks'],
+    'Inventory Manager': ['dashboard', 'calendar', 'item', 'product', 'supplier', 'misc-store', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption', 'report-inventory', 'report-purchase', 'report-supplier', 'report-stock-transactions', 'report-stocks'],
     'Inventory Officer': ['dashboard', 'item', 'product', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'item-consumption'],
-    'HR Manager': ['dashboard', 'calendar', 'employee', 'settings-security-user-management', 'settings-department-management'],
-    Auditor: ['dashboard', 'activity-log', 'settings-audit-logs', 'report-sales-management', 'report-stock-transactions', 'report-stocks', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption']
+    'HR Manager': ['dashboard', 'calendar', 'employee', 'settings-security-user-management', 'settings-department-management', 'report-employee'],
+    Auditor: ['dashboard', 'activity-log', 'settings-audit-logs', 'report-sales-performance', 'report-sales-transactions', 'report-sales-receivables', 'report-inventory', 'report-purchase', 'report-financial', 'report-customer', 'report-supplier', 'report-employee', 'report-business', 'report-stock-transactions', 'report-stocks', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption']
   };
   if (name === 'Super Administrator' || name === 'System Administrator') return createPermissionMatrix(true);
   const allowedModules = groups[name] || [];
@@ -190,12 +378,15 @@ export function normalizeAccessControl(value, data = getData()) {
   const roles = roleNames.map(name => {
     const defaultRole = base.roles.find(role => role.name.toLowerCase() === name.toLowerCase());
     const existing = savedRoles.find(role => role.id === defaultRole?.id || role.name?.toLowerCase() === name.toLowerCase());
+    const fullPermissions = name === 'Super Administrator' || name === 'System Administrator';
     return {
       id: existing?.id || defaultRole?.id || roleIdForName(name),
       name: existing?.name || defaultRole?.name || name,
       description: typeof existing?.description === 'string' ? existing.description : defaultRole?.description || `${name} access profile`,
       isBuiltIn: defaultRole ? true : existing?.isBuiltIn === true,
-      permissions: normalizePermissionMatrix(existing?.permissions, falseRoleFallback(name, defaultRole))
+      permissions: fullPermissions
+        ? normalizePermissionMatrix(defaultRolePermissions(name), false)
+        : normalizePermissionMatrix(existing?.permissions, falseRoleFallback(name, defaultRole))
     };
   });
   const departmentNames = Array.isArray(data.settings?.departments) ? data.settings.departments : [];
@@ -444,11 +635,57 @@ export const seedData = {
   }
 };
 
+function compactPermissionMatrix(matrix) {
+  const compact = {};
+  permissionModules.forEach(module => {
+    compact[module.id] = {};
+    permissionActions.forEach(action => {
+      compact[module.id][action.id] =
+        typeof matrix?.[module.id]?.[action.id] === 'boolean'
+          ? matrix[module.id][action.id]
+          : false;
+    });
+  });
+  return compact;
+}
+
+function compactAccessControl(accessControl) {
+  return {
+    roles: (Array.isArray(accessControl?.roles) ? accessControl.roles : []).map(role => ({
+      id: role.id,
+      name: role.name,
+      description: role.description,
+      isBuiltIn: role.isBuiltIn,
+      permissions: compactPermissionMatrix(role.permissions)
+    })),
+    departments: (Array.isArray(accessControl?.departments) ? accessControl.departments : []).map(department => ({
+      id: department.id,
+      name: department.name,
+      isActive: department.isActive,
+      managerEmployeeId: department.managerEmployeeId || '',
+      employeeIds: Array.isArray(department.employeeIds) ? department.employeeIds : [],
+      defaultRoleIds: Array.isArray(department.defaultRoleIds) ? department.defaultRoleIds : [],
+      restrictToRecommended: department.restrictToRecommended === true,
+      recommendedPermissions: compactPermissionMatrix(department.recommendedPermissions)
+    })),
+    userOverrides: accessControl?.userOverrides && typeof accessControl.userOverrides === 'object'
+      ? accessControl.userOverrides
+      : {}
+  };
+}
+
 export function initializeData() {
-  if (!localStorage.getItem(STORAGE_KEY)) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(seedData));
-  }
-  const data = getData();
+  const existing = safeParseJson(safeLocalStorageGet(STORAGE_KEY), null);
+  const data = existing ? initializeNormalizedData(existing) : initializeNormalizedData(seedData);
+  resolvedDataCache.set(STORAGE_KEY, data);
+  const json = safeJsonStringify(data);
+  if (json) safeLocalStorageSet(STORAGE_KEY, json);
+  initializeTenantRegistry();
+  return data;
+}
+
+function initializeNormalizedData(source) {
+  const data = source && typeof source === 'object' ? { ...seedData, ...source } : { ...seedData };
   data.company = {
     ...data.company,
     name: !data.company?.name || data.company.name === 'Erkab Store' ? 'AMAN INFOTECH' : data.company.name,
@@ -456,13 +693,6 @@ export function initializeData() {
   };
   data.users = (data.users || []).map(user => ({ ...user, companyId: user.companyId || 'NXR-0001' }));
   data.employees = (data.employees || []).map(employee => ({ ...employee, companyId: employee.companyId || 'NXR-0001' }));
-  let storedData = {};
-  try {
-    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    if (parsed && typeof parsed === 'object') storedData = parsed;
-  } catch {
-    storedData = {};
-  }
   data.miscLibraries = { ...seedData.miscLibraries, ...(data.miscLibraries || {}) };
   data.settings = {
     ...seedData.settings,
@@ -472,40 +702,64 @@ export function initializeData() {
       ...(data.settings?.passwordPolicy || {})
     }
   };
-  const savedCalendarMode = ['both', 'gc', 'ec'].includes(storedData.companyPreferences?.calendarMode)
-    ? storedData.companyPreferences.calendarMode
+  const savedCalendarMode = ['both', 'gc', 'ec'].includes(source.companyPreferences?.calendarMode)
+    ? source.companyPreferences.calendarMode
     : data.settings.calendarMode;
   data.companyPreferences = normalizeCompanyPreferences(data.companyPreferences);
   data.companyPreferences.calendarMode = ['both', 'gc', 'ec'].includes(savedCalendarMode) ? savedCalendarMode : 'both';
-  data.accessControl = normalizeAccessControl(data.accessControl, data);
+  data.accessControl = compactAccessControl(normalizeAccessControl(data.accessControl, data));
   if (!(data.users || []).some(user => String(user.username).toUpperCase() === 'SYSTEM ADMIN')) {
     data.users = [{ username: 'SYSTEM ADMIN', password: '123456789', employeeName: 'System Administrator', role: 'System Administrator', department: 'Administration', photo: '', companyId: 'NXR-0001' }, ...(data.users || [])];
-    saveData(data);
   } else {
     data.users = (data.users || []).map(user =>
       String(user.username).toUpperCase() === 'SYSTEM ADMIN'
         ? { ...user, password: user.password || '123456789', employeeName: user.employeeName || 'System Administrator', role: 'System Administrator', department: user.department || 'Administration', companyId: user.companyId || 'NXR-0001' }
         : user
     );
-    saveData(data);
   }
+  return data;
+}
+
+export async function initializeDataAsync() {
+  const existing = safeParseJson(safeLocalStorageGet(STORAGE_KEY), null);
+  const resolved = await resolveStoredValue(existing || seedData);
+  const data = initializeNormalizedData(resolved);
+  resolvedDataCache.set(STORAGE_KEY, data);
+  const prepared = await prepareStoredValue(data);
+  const preparedJson = safeJsonStringify(prepared);
+  if (preparedJson) safeLocalStorageSet(STORAGE_KEY, preparedJson);
+
+  try {
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (!key?.startsWith('nexora_tenant_')) continue;
+      const tenant = safeParseJson(safeLocalStorageGet(key), null);
+      if (!tenant) continue;
+      const resolvedTenant = await resolveStoredValue(tenant);
+      resolvedDataCache.set(key, { ...seedData, ...resolvedTenant });
+      const preparedTenant = await prepareStoredValue(resolvedTenant);
+      const tenantJson = safeJsonStringify(preparedTenant);
+      if (tenantJson) safeLocalStorageSet(key, tenantJson);
+    }
+  } catch {
+    // Existing tenant data remains untouched if migration cannot complete.
+  }
+
   initializeTenantRegistry();
   return getData();
 }
 
 export function getData() {
-  try {
-    const session = getSession();
-    if (session?.companyId) {
-      const key = session.companyId === 'NXR-0001' ? STORAGE_KEY : `nexora_tenant_${session.companyId}`;
-      const tenantParsed = JSON.parse(localStorage.getItem(key));
-      if (tenantParsed && typeof tenantParsed === 'object') return { ...seedData, ...tenantParsed };
-    }
-    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    return parsed && typeof parsed === 'object' ? { ...seedData, ...parsed } : { ...seedData };
-  } catch {
-    return { ...seedData };
+  const session = getSession();
+  if (session?.companyId) {
+    const key = session.companyId === 'NXR-0001' ? STORAGE_KEY : `nexora_tenant_${session.companyId}`;
+    if (resolvedDataCache.has(key)) return resolvedDataCache.get(key);
+    const tenantParsed = safeParseJson(safeLocalStorageGet(key), null);
+    if (tenantParsed && typeof tenantParsed === 'object') return { ...seedData, ...tenantParsed };
   }
+  if (resolvedDataCache.has(STORAGE_KEY)) return resolvedDataCache.get(STORAGE_KEY);
+  const parsed = safeParseJson(safeLocalStorageGet(STORAGE_KEY), null);
+  return parsed && typeof parsed === 'object' ? { ...seedData, ...parsed } : { ...seedData };
 }
 
 export function getDepartments(settings = getData().settings) {
@@ -541,7 +795,25 @@ export function saveData(data) {
   const key = session?.companyId && session.companyId !== 'NXR-0001'
     ? `nexora_tenant_${session.companyId}`
     : STORAGE_KEY;
-  localStorage.setItem(key, JSON.stringify(data));
+  if (!data || typeof data !== 'object') return { ok: false, reason: 'Refused to save invalid application data.', data };
+  resolvedDataCache.set(key, data);
+  const valueHash = stableStorageValue(data);
+  if (valueHash === lastSavedValues.get(`${key}:value`) || valueHash === lastSavedValues.get(`${key}:in-flight`)) {
+    return { ok: true, unchanged: true, data };
+  }
+  lastSavedValues.set(`${key}:in-flight`, valueHash);
+  prepareStoredValue(data).then(prepared => {
+    const preparedJson = safeJsonStringify(prepared);
+    if (!preparedJson) {
+      lastSavedValues.delete(`${key}:in-flight`);
+      return;
+    }
+    const result = safeLocalStorageSet(key, preparedJson);
+    lastSavedValues.delete(`${key}:in-flight`);
+    if (result.ok) lastSavedValues.set(`${key}:value`, valueHash);
+  }).catch(() => {
+    lastSavedValues.delete(`${key}:in-flight`);
+  });
   return data;
 }
 
@@ -588,7 +860,8 @@ export function initializeTenantRegistry() {
       systemAdmin: { fullName: 'System Administrator', username: 'SYSTEM ADMIN', email: '', password: '123456789' },
       createdAt: new Date().toISOString()
     };
-    localStorage.setItem(COMPANIES_KEY, JSON.stringify([aman]));
+    const amanJson = safeJsonStringify([aman]);
+    if (amanJson) safeLocalStorageSet(COMPANIES_KEY, amanJson);
   } else {
     const normalized = existing.map((company, index) => {
       if (company.verificationCode) return company;
@@ -601,14 +874,16 @@ export function initializeTenantRegistry() {
           : `NXR-${randomCvcSegment()}-${randomCvcSegment()}-C${String(registrationNumber).padStart(3, '0')}`
       };
     });
-    localStorage.setItem(COMPANIES_KEY, JSON.stringify(normalized));
+    const normalizedJson = safeJsonStringify(normalized);
+    if (normalizedJson) safeLocalStorageSet(COMPANIES_KEY, normalizedJson);
   }
   if (!localStorage.getItem(SUPER_ADMIN_CREDENTIALS_KEY)) {
-    localStorage.setItem(SUPER_ADMIN_CREDENTIALS_KEY, JSON.stringify({
+    const credentialsJson = safeJsonStringify({
       username: 'SUPER ADMIN',
       password: '123456789',
       fullName: 'NEXORA Super Administrator'
-    }));
+    });
+    if (credentialsJson) safeLocalStorageSet(SUPER_ADMIN_CREDENTIALS_KEY, credentialsJson);
   }
   return getCompanies();
 }
@@ -705,7 +980,8 @@ export function registerCompany(form) {
   }
   if (companies.some(item => item.id === companyId)) throw new Error('The generated Company ID was already used.');
   const nextCompanies = [...companies, company];
-  localStorage.setItem(COMPANIES_KEY, JSON.stringify(nextCompanies));
+  const nextCompaniesJson = safeJsonStringify(nextCompanies);
+  if (nextCompaniesJson) safeLocalStorageSet(COMPANIES_KEY, nextCompaniesJson);
 
   const tenantData = JSON.parse(JSON.stringify(seedData));
   tenantData.company = { name: company.name, branch: 'Main Branch', companyId };
@@ -738,7 +1014,8 @@ export function registerCompany(form) {
   tenantData.items = [];
   tenantData.products = [];
   tenantData.services = [];
-  localStorage.setItem(`nexora_tenant_${companyId}`, JSON.stringify(tenantData));
+  const tenantJson = safeJsonStringify(tenantData);
+  if (tenantJson) safeLocalStorageSet(`nexora_tenant_${companyId}`, tenantJson);
   return company;
 }
 
@@ -751,7 +1028,8 @@ export function updateCompany(companyId, updates) {
     throw new Error('That TIN number is already registered to another company.');
   }
   const next = companies.map(company => company.id === companyId ? { ...company, ...updates, id: companyId, tinNumber: tin } : company);
-  localStorage.setItem(COMPANIES_KEY, JSON.stringify(next));
+  const nextJson = safeJsonStringify(next);
+  if (nextJson) safeLocalStorageSet(COMPANIES_KEY, nextJson);
   const tenantKey = companyId === 'NXR-0001' ? STORAGE_KEY : `nexora_tenant_${companyId}`;
   const tenantData = JSON.parse(localStorage.getItem(tenantKey) || JSON.stringify(seedData));
   tenantData.company = {
@@ -759,7 +1037,8 @@ export function updateCompany(companyId, updates) {
     name: updates.name ?? current.name,
     companyId
   };
-  localStorage.setItem(tenantKey, JSON.stringify(tenantData));
+  const tenantJson = safeJsonStringify(tenantData);
+  if (tenantJson) safeLocalStorageSet(tenantKey, tenantJson);
   return next.find(company => company.id === companyId);
 }
 
@@ -854,6 +1133,10 @@ export function refreshNotifications() {
       read: false
     });
   });
+  const notificationSignature = notification => `${notification.id}|${notification.subject}|${notification.body}|${notification.read === true}`;
+  const previousSignature = (data.notifications || []).map(notificationSignature).sort().join('\n');
+  const nextSignature = notifications.map(notificationSignature).sort().join('\n');
+  if (previousSignature === nextSignature) return notifications;
   data.notifications = notifications;
   saveData(data);
   return notifications;
@@ -864,6 +1147,58 @@ export function generateReferenceNumber(prefix = 'REF') {
   const stamp = date.toISOString().slice(0, 10).replace(/-/g, '');
   const random = Math.floor(1000 + Math.random() * 9000);
   return `${prefix}-${stamp}-${random}`;
+}
+
+export function getCompanyCode(data = getData(), session = getSession()) {
+  const companyId = session?.companyId || data.company?.companyId || 'NXR-0001';
+  const registeredCompany = getCompanies().find(company => company.id === companyId);
+  const registrationNumber = Number(
+    registeredCompany?.registrationNumber
+    || data.company?.registrationNumber
+    || String(companyId).replace(/\D/g, '')
+    || 1
+  );
+  return `C${String(Number.isFinite(registrationNumber) && registrationNumber > 0 ? registrationNumber : 1).padStart(3, '0')}`;
+}
+
+const BUSINESS_SEQUENCES_KEY = 'nexora_business_sequences';
+
+function readBusinessSequences() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(BUSINESS_SEQUENCES_KEY) || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function generateBusinessId(prefix, section, options = {}) {
+  const normalizedPrefix = String(prefix || 'REF').trim().toUpperCase();
+  const data = options.data || getData();
+  const session = options.session || getSession();
+  const companyCode = options.companyCode || getCompanyCode(data, session);
+  const key = `${companyCode}:${normalizedPrefix}:${section || 'record'}`;
+  const sequences = readBusinessSequences();
+  const pattern = new RegExp(`^${normalizedPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-${companyCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-(\\d{5,})$`);
+  const existingMaximum = section
+    ? (data[section] || []).reduce((maximum, record) => {
+        const value = String(record?.code || record?.reference || record?.id || '');
+        const match = value.match(pattern);
+        return match ? Math.max(maximum, Number(match[1])) : maximum;
+      }, 0)
+    : 0;
+  const previous = Number(sequences[key] || 1);
+  const next = Math.max(
+    Number.isSafeInteger(previous) && previous > 0 ? previous : 1,
+    existingMaximum + 1
+  );
+  if (!Number.isSafeInteger(next) || next > 99999) {
+    throw new Error(`The ${normalizedPrefix} sequence for ${companyCode} has exceeded five digits.`);
+  }
+  sequences[key] = next + 1;
+  const sequencesJson = safeJsonStringify(sequences);
+  if (sequencesJson) safeLocalStorageSet(BUSINESS_SEQUENCES_KEY, sequencesJson);
+  return `${normalizedPrefix}-${companyCode}-${String(next).padStart(5, '0')}`;
 }
 
 export function logActivity(description, moduleName = 'System', action = 'Action', reference = '') {
@@ -910,7 +1245,11 @@ export function startSession(user) {
     companyId: user.companyId || 'NXR-0001',
     roleType: String(user.role || '').toLowerCase() === 'system administrator' ? 'COMPANY_SYSTEM_ADMIN' : 'COMPANY_USER'
   };
-  localStorage.setItem('nexora_last_company_id', session.companyId);
+  try {
+    localStorage.setItem('nexora_last_company_id', session.companyId);
+  } catch {
+    // Optional preference; active session remains usable.
+  }
   sessionStorage.setItem('nexora_session', JSON.stringify(session));
   logActivity('User logged in', 'Security', 'Login');
   return session;
