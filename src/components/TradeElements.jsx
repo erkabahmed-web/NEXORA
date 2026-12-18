@@ -148,7 +148,7 @@ export default function TradeElements({ children, onAddLine, disabled = false })
       {children}
       <div className="trade-elements-add">
         <button type="button" disabled={disabled} onClick={onAddLine}>
-          <Plus aria-hidden="true" /> Add Line
+          <Plus aria-hidden="true" /> + Add
         </button>
       </div>
     </section>

@@ -259,23 +259,9 @@ export const accessControlCategories = [
   ]},
   { id: 'reports', title: 'Reports', modules: [
     ['report-executive-dashboard', 'Executive Dashboard'],
-    ['report-consolidated-business-performance', 'Consolidated Business Performance Report'],
-    ['report-sales-performance', 'Sales Performance Report'],
-    ['report-sales-transactions', 'Sales Transaction Report'],
-    ['report-sales-receivables', 'Customer Receivables & Collections Report'],
-    ['report-purchase-performance', 'Purchase Performance Report'],
-    ['report-purchase-transactions', 'Purchase Transaction Report'],
-    ['report-supplier-payables', 'Supplier Payables & Payments Report'],
-    ['report-stock-position', 'Stock Position Report'],
-    ['report-stock-movement', 'Stock Movement Report'],
-    ['report-inventory-valuation', 'Inventory Valuation Report'],
-    ['report-stock-control', 'Stock Control Report'],
-    ['report-cash-bank', 'Cash & Bank Report'],
-    ['report-income-expense', 'Income & Expense Report'],
-    ['report-profit-loss', 'Profit & Loss Statement'],
-    ['report-balance-sheet', 'Balance Sheet'],
-    ['report-customer-statement', 'Customer Account Statement'],
-    ['report-supplier-statement', 'Supplier Account Statement']
+    ['report-consolidated-business-performance', 'Consolidated Business Performance'],
+    ['report-financial-position', 'Financial Position Report'],
+    ['report-inventory-stock', 'Inventory & Stock Report']
   ]}
 ];
 
@@ -314,15 +300,15 @@ function defaultRolePermissions(name) {
   const matrix = createPermissionMatrix(false);
   const modules = new Set(permissionModules.map(module => module.id));
   const groups = {
-    'General Manager': ['dashboard', 'calendar', 'activity-log', 'item', 'product', 'service', 'employee', 'customer', 'supplier', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption', 'report-sales-performance', 'report-sales-transactions', 'report-sales-receivables', 'report-inventory', 'report-purchase', 'report-financial', 'report-customer', 'report-supplier', 'report-employee', 'report-business', 'report-stock-transactions', 'report-stocks'],
-    'Finance Manager': ['dashboard', 'calendar', 'activity-log', 'customer', 'supplier', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'report-sales-performance', 'report-sales-transactions', 'report-sales-receivables', 'report-purchase', 'report-financial', 'report-customer', 'report-supplier', 'report-business'],
-    Accountant: ['dashboard', 'calendar', 'customer', 'supplier', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'report-sales-performance', 'report-sales-transactions', 'report-sales-receivables', 'report-purchase', 'report-financial', 'report-customer', 'report-supplier'],
-    'Sales Manager': ['dashboard', 'calendar', 'item', 'product', 'service', 'customer', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'report-sales-performance', 'report-sales-transactions', 'report-sales-receivables', 'report-customer', 'report-business'],
+    'General Manager': ['dashboard', 'calendar', 'activity-log', 'item', 'product', 'service', 'employee', 'customer', 'supplier', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption', 'report-executive-dashboard', 'report-consolidated-business-performance', 'report-financial-position', 'report-inventory-stock'],
+    'Finance Manager': ['dashboard', 'calendar', 'activity-log', 'customer', 'supplier', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'report-executive-dashboard', 'report-consolidated-business-performance', 'report-financial-position'],
+    Accountant: ['dashboard', 'calendar', 'customer', 'supplier', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'report-executive-dashboard', 'report-consolidated-business-performance', 'report-financial-position'],
+    'Sales Manager': ['dashboard', 'calendar', 'item', 'product', 'service', 'customer', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'report-executive-dashboard', 'report-consolidated-business-performance'],
     'Sales Officer': ['dashboard', 'customer', 'item', 'product', 'service', 'sales-vouchers', 'cash-sales', 'credit-sales'],
-    'Inventory Manager': ['dashboard', 'calendar', 'item', 'product', 'supplier', 'misc-store', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption', 'report-inventory', 'report-purchase', 'report-supplier', 'report-stock-transactions', 'report-stocks'],
+    'Inventory Manager': ['dashboard', 'calendar', 'item', 'product', 'supplier', 'misc-store', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption', 'report-executive-dashboard', 'report-consolidated-business-performance', 'report-inventory-stock'],
     'Inventory Officer': ['dashboard', 'item', 'product', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'item-consumption'],
     'HR Manager': ['dashboard', 'calendar', 'employee', 'settings-security-user-management', 'settings-department-management', 'report-employee'],
-    Auditor: ['dashboard', 'activity-log', 'settings-audit-logs', 'report-sales-performance', 'report-sales-transactions', 'report-sales-receivables', 'report-inventory', 'report-purchase', 'report-financial', 'report-customer', 'report-supplier', 'report-employee', 'report-business', 'report-stock-transactions', 'report-stocks', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption']
+    Auditor: ['dashboard', 'activity-log', 'settings-audit-logs', 'report-executive-dashboard', 'report-consolidated-business-performance', 'report-financial-position', 'report-inventory-stock', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption']
   };
   if (name === 'Super Administrator' || name === 'System Administrator') return createPermissionMatrix(true);
   const allowedModules = groups[name] || [];

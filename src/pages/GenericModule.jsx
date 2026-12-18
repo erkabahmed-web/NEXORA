@@ -4,6 +4,7 @@ import { Construction, Eye } from 'lucide-react';
 import { getActiveDepartments, getCompanyPreferenceModule, getCompanyPreferences, getData, getPasswordPolicy, validatePassword, updateData, deleteData, generateReferenceNumber, logActivity, clearData, saveData, getStockBalance, getSession, hasPermission, isCompanyModuleActive } from '../services/storage';
 import TradeElements, { getTradeElementKey, getTradeElementName, TradeElementSelector } from '../components/TradeElements';
 import VoucherPreview from '../components/VoucherPreview';
+import VoucherItemEntry from '../components/VoucherItemEntry';
 import ProfessionalReportPreview from '../components/ProfessionalReportPreview';
 import { calculateOperationTotals, ETHIOPIAN_PAYMENT_METHODS, generateVoucherNumber, getLoggedInEmployee, VOUCHER_PREFIXES } from '../utils/vouchers';
 import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -352,7 +353,7 @@ function VoucherOperationModule({ moduleKey, config }) {
     if (supportsAmountPaid) defaults.amountPaid = 0;
     defaults.status = config.fields.some(([key]) => key === 'status') ? defaults.status : 'Confirmed';
     setEditing(defaults);
-    setLines([blankLine()]);
+    setLines([]);
     setPreview(null);
     setMessage('');
   };
@@ -693,36 +694,19 @@ function VoucherOperationModule({ moduleKey, config }) {
             data={data}
           />)}
         </div>
-        <TradeElements disabled={editing.id ? !canEdit : !canCreate} onAddLine={() => setLines(current => [...current, blankLine()])}>
-          <div className="table-wrap sales-voucher-lines-wrap">
-            <table className="sales-voucher-lines operation-voucher-lines">
-              <thead><tr>{lineColumns.map(column => <th key={column.key}>{column.label}</th>)}</tr></thead>
-              <tbody>{lines.map(line => <tr key={line.id}>
-                <td><TradeElementSelector
-                  items={items}
-                  value={line.itemKey || ''}
-                  ariaLabel="Trade Element"
-                  onSelect={item => selectItem(line.id, item)}
-                /></td>
-                <td>{line.uom || '—'}</td>
-                <td><input aria-label={lineConfig.quantityLabel} type="number" min={moduleKey === 'stock-adjustment' ? '0' : '0.001'} step="any"
-                  value={line[lineConfig.quantityKey] ?? line.quantity ?? 1}
-                  onChange={event => updateLine(line.id, { quantity: event.target.value, [lineConfig.quantityKey]: event.target.value })} required /></td>
-                {(lineConfig.extraFields || []).map(([key, label]) => <td key={key}><input aria-label={label} type="number" min="0" step="any" value={line[key] ?? 0}
-                  onChange={event => updateLine(line.id, { [key]: event.target.value })} /></td>)}
-                {lineConfig.unitPriceKey && <td><input aria-label={lineConfig.unitPriceKey === 'unitCost' ? 'Unit cost' : 'Unit price'} type="number" min="0" step="any"
-                  value={line[lineConfig.unitPriceKey] ?? 0} onChange={event => updateLine(line.id, { [lineConfig.unitPriceKey]: event.target.value })} /></td>}
-                {lineConfig.discountKey && <td><input aria-label="Discount" type="number" min="0" step="any" value={line[lineConfig.discountKey] ?? 0}
-                  onChange={event => updateLine(line.id, { [lineConfig.discountKey]: event.target.value })} /></td>}
-                {lineConfig.taxKey && <td><input aria-label="Tax" type="number" min="0" step="any" value={line[lineConfig.taxKey] ?? 0}
-                  onChange={event => updateLine(line.id, { [lineConfig.taxKey]: event.target.value })} /></td>}
-                {lineConfig.unitPriceKey && <td className="numeric-cell">{formatCurrency(lineTotal(line))}</td>}
-                <td><button className="sales-voucher-remove-line" type="button" disabled={editing.id ? !canEdit : !canCreate}
-                  onClick={() => setLines(current => current.filter(row => row.id !== line.id))} aria-label="Remove trade element line">×</button></td>
-              </tr>)}</tbody>
-            </table>
-          </div>
-        </TradeElements>
+        <VoucherItemEntry
+          items={items}
+          lines={lines}
+          onChangeLines={setLines}
+          moduleKey={moduleKey}
+          lineConfig={lineConfig}
+          data={data}
+          editing={editing}
+          disabled={editing.id ? !canEdit : !canCreate}
+          stockFor={(itemName, storeName) => getStockBalance(itemName, storeName)}
+          formatCurrency={formatCurrency}
+          notify={notify}
+        />
         <div className="sales-voucher-footer">
           <div className="sales-voucher-actions">
             <button type="button" onClick={event => openPreview(event.currentTarget.form)}>See Preview</button>

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Check, Eye, Pencil, Plus, X } from 'lucide-react';
 import { generateReferenceNumber, getData, getSession, hasPermission, logActivity, saveData } from '../services/storage';
 import TradeElements, { getTradeElementKey, TradeElementSelector } from '../components/TradeElements';
+import VoucherItemEntry from '../components/VoucherItemEntry';
 import VoucherPreview from '../components/VoucherPreview';
 import { ETHIOPIAN_PAYMENT_METHODS, generateVoucherNumber, getLoggedInEmployee } from '../utils/vouchers';
 
@@ -72,10 +73,11 @@ function newVoucher(data) {
     salesperson: employee.name,
     preparedBy: employee.name,
     paymentMethod: 'Cash',
+    store: (data.stores || []).find(row => String(row.status || 'Active') !== 'Inactive')?.name || 'Main Store',
     amountPaid: 0,
     remarks: '',
     status: 'Draft',
-    lines: [newLine()]
+    lines: []
   };
 }
 
@@ -178,6 +180,8 @@ export default function SalesVouchers() {
 
   const validateVoucher = (voucher, latestData) => {
     if (!voucher.date) return 'Enter a voucher date.';
+    const activeStoreNames = (latestData.stores || []).filter(row => isActive(row)).map(row => row.name || row.code || row.id);
+    if (!activeStoreNames.includes(voucher.store)) return 'Select an active store or warehouse.';
     const customer = (latestData.customers || []).find(row => recordKey(row) === voucher.customerId && isActive(row));
     if (!customer) return 'Select an active customer.';
     if (!voucher.lines?.length) return 'Add at least one voucher line.';
@@ -270,7 +274,8 @@ export default function SalesVouchers() {
       }
       const stockBalances = [...(latestData.stockBalances || [])].map(balance => ({ ...balance }));
       const stockMovements = [...(latestData.stockMovements || [])];
-      const store = (latestData.stores || []).find(row => row.name === 'Main Store' && isActive(row))?.name
+      const store = (latestData.stores || []).find(row => (row.name || row.code || row.id) === editing.store && isActive(row))?.name
+        || editing.store
         || (latestData.stores || []).find(isActive)?.name
         || 'Main Store';
       const requiredStock = new Map();
@@ -323,6 +328,7 @@ export default function SalesVouchers() {
         reference: voucher.voucherNumber,
         date: voucher.date,
         customer: voucher.customer,
+        store,
         salesperson: voucher.salesperson,
         paymentMethod: voucher.paymentMethod,
         item: line.itemName,
@@ -380,7 +386,8 @@ export default function SalesVouchers() {
     if (current.status === 'Confirmed' && current.inventoryPosted) {
       const stockBalances = [...(latestData.stockBalances || [])].map(balance => ({ ...balance }));
       const stockMovements = [...(latestData.stockMovements || [])];
-      const store = (latestData.stores || []).find(row => row.name === 'Main Store' && isActive(row))?.name
+      const store = (latestData.stores || []).find(row => (row.name || row.code || row.id) === current.store && isActive(row))?.name
+        || current.store
         || (latestData.stores || []).find(isActive)?.name
         || 'Main Store';
       current.lines.filter(line => line.itemType !== 'service').forEach(line => {
@@ -426,7 +433,7 @@ export default function SalesVouchers() {
     if (!canEdit) { showMessage('You do not have Edit permission for sales vouchers.'); return; }
     if (voucher.status !== 'Draft') return;
     setMessage(null);
-    setEditing({ ...voucher, lines: voucher.lines?.length ? voucher.lines : [newLine()] });
+    setEditing({ ...voucher, store: voucher.store || (data.stores || []).find(row => String(row.status || 'Active') !== 'Inactive')?.name || 'Main Store', lines: voucher.lines?.length ? voucher.lines : [] });
   };
 
   const displayTotals = editing ? totalsFor(editing.lines, decimals) : null;
@@ -458,40 +465,26 @@ export default function SalesVouchers() {
               {methods.map(method => <option key={method} value={method}>{method}</option>)}
             </select></label>
             <label className="remarks-header">Remarks<input type="text" value={editing.remarks || ''} onChange={event => updateHeader('remarks', event.target.value)} /></label>
+            <label>Store / Warehouse<select value={editing.store || 'Main Store'} onChange={event => updateHeader('store', event.target.value)} required>
+              <option value="">Select store...</option>
+              {(data.stores || []).filter(row => String(row.status || 'Active') !== 'Inactive').map(store => <option key={store.id || store.code || store.name} value={store.name || store.code || store.id}>{store.name || store.code || store.id}</option>)}
+            </select></label>
           </div>
-
-          <TradeElements
+          <VoucherItemEntry
+            items={catalog}
+            lines={editing.lines}
+            onChangeLines={lines => setEditing(current => ({ ...current, lines }))}
+            moduleKey="cash-sales"
+            lineConfig={{ quantityKey: 'quantity', quantityLabel: 'Quantity', unitPriceKey: 'unitPrice', discountKey: 'discount', taxKey: 'taxRate' }}
+            data={data}
+            editing={editing}
             disabled={editing.id ? !canEdit : !canCreate}
-            onAddLine={() => setEditing(current => ({ ...current, lines: [...current.lines, newLine()] }))}
-          >
-          <div className="table-wrap sales-voucher-lines-wrap">
-            <table className="sales-voucher-lines">
-              <thead><tr><th>Trade Elements</th><th>Barcode</th><th>Description</th><th>UOM</th><th>Quantity</th><th>Unit Price</th><th>Discount</th><th>Tax %</th><th>Line Total</th><th aria-label="Actions" /></tr></thead>
-              <tbody>
-                {editing.lines.map(line => {
-                  const amounts = calculateLine(line, decimals);
-                  return <tr key={line.id}>
-                    <td><TradeElementSelector
-                      items={catalog}
-                      value={line.itemKey || ''}
-                      ariaLabel="Item, product, or service"
-                      onSelect={item => selectCatalogItem(line.id, item)}
-                    /></td>
-                    <td>{line.barcode || '—'}</td>
-                    <td><input aria-label="Description" value={line.description || ''} onChange={event => updateLine(line.id, { description: event.target.value })} /></td>
-                    <td>{line.uom || '—'}</td>
-                    <td><input aria-label="Quantity" type="number" min="0.001" step="any" value={line.quantity} onChange={event => updateLine(line.id, { quantity: event.target.value })} required /></td>
-                    <td><input aria-label="Unit price" type="number" min="0" step="any" value={line.unitPrice} onChange={event => updateLine(line.id, { unitPrice: event.target.value })} required /></td>
-                    <td><input aria-label="Discount" type="number" min="0" step="any" value={line.discount} onChange={event => updateLine(line.id, { discount: event.target.value })} /></td>
-                    <td><input aria-label="Tax rate" type="number" min="0" max="100" step="any" value={line.taxRate} onChange={event => updateLine(line.id, { taxRate: event.target.value })} /></td>
-                    <td className="numeric-cell">{formatCurrency(amounts.total)}</td>
-                    <td><button className="sales-voucher-remove-line" type="button" disabled={editing.id ? !canEdit : !canCreate} onClick={() => setEditing(current => ({ ...current, lines: current.lines.filter(row => row.id !== line.id) }))} aria-label={`Remove ${line.itemName || 'voucher'} line`}><X aria-hidden="true" /></button></td>
-                  </tr>;
-                })}
-              </tbody>
-            </table>
-          </div>
-          </TradeElements>
+            stockFor={(itemName, storeName) => (data.stockBalances || [])
+              .filter(row => row.item === itemName && (!storeName || row.store === storeName))
+              .reduce((sum, row) => sum + Number(row.quantity || 0), 0)}
+            formatCurrency={formatCurrency}
+            notify={showMessage}
+          />
 
           <div className="sales-voucher-footer">
             <div className="sales-voucher-actions">

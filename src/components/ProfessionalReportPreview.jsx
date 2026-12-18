@@ -62,6 +62,7 @@ export default function ProfessionalReportPreview({
           <dl className="professional-report-meta">
             <div><dt>Reporting Period</dt><dd>{period}</dd></div>
             <div><dt>Generated</dt><dd>{generated.toLocaleString()}</dd></div>
+            <div><dt>Currency</dt><dd>ETB</dd></div>
             {filters.filter(Boolean).map((filter, index) => <div key={index}><dt>{filter.label}</dt><dd>{filter.value || 'All'}</dd></div>)}
           </dl>
           {kpis.length > 0 && <section className="professional-report-kpis">

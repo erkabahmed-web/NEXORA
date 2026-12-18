@@ -1,22 +1,8 @@
 export const REPORTS = [
   { id: 'report-executive-dashboard', category: 'Management', title: 'Executive Dashboard', layout: 'dashboard' },
-  { id: 'report-consolidated-business-performance', category: 'Management', title: 'Consolidated Business Performance Report', layout: 'dashboard' },
-  { id: 'report-sales-performance', category: 'Sales', title: 'Sales Performance Report', layout: 'analytical' },
-  { id: 'report-sales-transactions', category: 'Sales', title: 'Sales Transaction Report', layout: 'register' },
-  { id: 'report-sales-receivables', category: 'Sales', title: 'Customer Receivables & Collections Report', layout: 'analytical' },
-  { id: 'report-purchase-performance', category: 'Purchase', title: 'Purchase Performance Report', layout: 'analytical' },
-  { id: 'report-purchase-transactions', category: 'Purchase', title: 'Purchase Transaction Report', layout: 'register' },
-  { id: 'report-supplier-payables', category: 'Purchase', title: 'Supplier Payables & Payments Report', layout: 'analytical' },
-  { id: 'report-stock-position', category: 'Inventory', title: 'Stock Position Report', layout: 'analytical' },
-  { id: 'report-stock-movement', category: 'Inventory', title: 'Stock Movement Report', layout: 'register' },
-  { id: 'report-inventory-valuation', category: 'Inventory', title: 'Inventory Valuation Report', layout: 'analytical' },
-  { id: 'report-stock-control', category: 'Inventory', title: 'Stock Control Report', layout: 'analytical' },
-  { id: 'report-cash-bank', category: 'Financial', title: 'Cash & Bank Report', layout: 'financial' },
-  { id: 'report-income-expense', category: 'Financial', title: 'Income & Expense Report', layout: 'financial' },
-  { id: 'report-profit-loss', category: 'Financial', title: 'Profit & Loss Statement', layout: 'financial' },
-  { id: 'report-balance-sheet', category: 'Financial', title: 'Balance Sheet', layout: 'financial' },
-  { id: 'report-customer-statement', category: 'Account Statements', title: 'Customer Account Statement', layout: 'statement' },
-  { id: 'report-supplier-statement', category: 'Account Statements', title: 'Supplier Account Statement', layout: 'statement' }
+  { id: 'report-consolidated-business-performance', category: 'Management', title: 'Consolidated Business Performance', layout: 'dashboard' },
+  { id: 'report-financial-position', category: 'Financial', title: 'Financial Position Report', layout: 'financial' },
+  { id: 'report-inventory-stock', category: 'Inventory', title: 'Inventory & Stock Report', layout: 'analytical' }
 ];
 
 export function reportById(id) {
@@ -37,19 +23,12 @@ export function quantityValue(value, decimalPlaces = 3) {
 }
 
 export function moneyValue(value, data, fallbackDecimals = 2) {
-  const currency = (data?.miscLibraries?.currencies || []).find(row => row.isBaseCurrency && row.status !== 'Inactive')
-    || (data?.miscLibraries?.currencies || [])[0];
-  const decimals = Number.isInteger(Number(currency?.decimalPlaces))
-    ? Math.min(6, Math.max(0, Number(currency.decimalPlaces)))
-    : fallbackDecimals;
+  const decimals = fallbackDecimals;
   const formatted = numberValue(value).toLocaleString(undefined, {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals
   });
-  if (currency?.symbol) {
-    return `${currency.symbol}${currency.symbol.length === 1 ? ' ' : ' '}${formatted}`;
-  }
-  return currency?.code ? `${currency.code} ${formatted}` : formatted;
+  return `ETB ${formatted}`;
 }
 
 export function dateValue(row) {
@@ -102,7 +81,7 @@ export function allSales(data) {
     })),
     ...(data.sales || []).map(row => ({ ...row, voucherNumber: row.voucherId || row.reference || row.id, date: dateValue(row), customer: row.customer || 'Walk-in', salesType: 'Cash', grandTotal: numberValue(row.grandTotal || row.totalAmount), amountPaid: numberValue(row.amountPaid), outstanding: numberValue(row.outstanding) })),
     ...(data.creditSales || []).map(row => ({ ...row, voucherNumber: row.voucherId || row.reference || row.id, date: dateValue(row), customer: row.customer || 'Walk-in', salesType: 'Credit', grandTotal: numberValue(row.grandTotal || row.totalAmount), amountPaid: numberValue(row.amountPaid), outstanding: Math.max(0, numberValue(row.grandTotal || row.totalAmount) - numberValue(row.amountPaid)) }))
-  ].filter(row => row.status !== 'Cancelled');
+  ].filter(row => !/(cancel|void|draft)/i.test(String(row.status || '')));
   const unique = new Map();
   combined.forEach(row => {
     const key = String(row.voucherNumber || row.id || `${row.customer}-${row.date}-${row.grandTotal}`);
@@ -112,7 +91,7 @@ export function allSales(data) {
 }
 
 export function allPurchases(data) {
-  return (data.purchaseOrders || []).map(row => ({
+  return (data.purchaseOrders || []).filter(row => !/(cancel|void|draft)/i.test(String(row.status || ''))).map(row => ({
     ...row,
     voucherNumber: row.reference || row.id,
     date: dateValue(row),

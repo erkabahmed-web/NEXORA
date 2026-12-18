@@ -36,37 +36,11 @@ const menu = [
       ['Store Transfer', 'store-transfer'], ['Store Return', 'store-return'], ['Stock Adjustment', 'stock-adjustment'], ['Item Consumption', 'item-consumption']
     ]}
   ]},
-  { title: 'Reports', icon: 'reports', children: [
-    { title: 'Management Reports', icon: 'reports', items: [
-      ['Executive Dashboard', 'report-executive-dashboard'],
-      ['Consolidated Business Performance', 'report-consolidated-business-performance']
-    ]},
-    { title: 'Sales Reports', icon: 'sales-report', items: [
-      ['Sales Performance Report', 'report-sales-performance'],
-      ['Sales Transaction Report', 'report-sales-transactions'],
-      ['Customer Receivables & Collections', 'report-sales-receivables']
-    ]},
-    { title: 'Purchase Reports', icon: 'inventory-report', items: [
-      ['Purchase Performance Report', 'report-purchase-performance'],
-      ['Purchase Transaction Report', 'report-purchase-transactions'],
-      ['Supplier Payables & Payments', 'report-supplier-payables']
-    ]},
-    { title: 'Inventory Reports', icon: 'inventory-report', items: [
-      ['Stock Position Report', 'report-stock-position'],
-      ['Stock Movement Report', 'report-stock-movement'],
-      ['Inventory Valuation Report', 'report-inventory-valuation'],
-      ['Stock Control Report', 'report-stock-control']
-    ]},
-    { title: 'Financial Reports', icon: 'reports', items: [
-      ['Cash & Bank Report', 'report-cash-bank'],
-      ['Income & Expense Report', 'report-income-expense'],
-      ['Profit & Loss Statement', 'report-profit-loss'],
-      ['Balance Sheet', 'report-balance-sheet']
-    ]},
-    { title: 'Account Statements', icon: 'customer', items: [
-      ['Customer Account Statement', 'report-customer-statement'],
-      ['Supplier Account Statement', 'report-supplier-statement']
-    ]}
+  { title: 'Reports', icon: 'reports', items: [
+    ['Executive Dashboard', 'report-executive-dashboard'],
+    ['Consolidated Business Performance', 'report-consolidated-business-performance'],
+    ['Financial Position', 'report-financial-position'],
+    ['Inventory & Stock', 'report-inventory-stock']
   ]}
 ];
 
@@ -238,7 +212,17 @@ export default function Layout({ session, onLogout, companyPreferences, accessRe
               <div className={`nav-collapse nav-category-collapse${open[`c${ci}`] && !collapsed ? ' is-open' : ''}`} aria-hidden={!open[`c${ci}`] || collapsed} inert={!open[`c${ci}`] || collapsed}>
                 <div className="nav-collapse-inner">
                   <div className="nav-children">
-                    {category.children.map((child, ii) => {
+                    {category.items ? (
+                      <div className="nav-items">
+                        {category.items.filter(([, key]) =>
+                          isCompanyModuleActive(companyPreferences, key) && canView(key)
+                        ).map(([title, key]) =>
+                          <NavLink key={key} to={`/module/${key}`} onClick={() => setMobileMenuOpen(false)}>
+                            <span><SidebarItemIcon icon={key} /></span>{title}
+                          </NavLink>
+                        )}
+                      </div>
+                    ) : category.children.map((child, ii) => {
                       const childKey = `c${ci}-${ii}`;
                       const availableItems = (child.items || []).filter(([, key]) =>
                         isCompanyModuleActive(companyPreferences, key) && canView(key)
