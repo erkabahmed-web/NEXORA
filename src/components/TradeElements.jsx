@@ -41,6 +41,7 @@ export function TradeElementSelector({
 
   useEffect(() => {
     if (selected) setQuery(getTradeElementName(selected));
+    else setQuery('');
   }, [value, selected]);
 
   useEffect(() => {

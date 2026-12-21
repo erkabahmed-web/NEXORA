@@ -20,21 +20,6 @@ const fieldsForReference = (noun = 'Name') => [
 ];
 
 const libraryDefinitions = {
-  'misc-accounting-period': {
-    title: 'Accounting Period', section: 'accountingPeriods', prefix: 'PERIOD',
-    fields: [
-      { key: 'code', label: 'Period ID', required: true },
-      { key: 'name', label: 'Period Name', required: true },
-      { key: 'fiscalYear', label: 'Fiscal Year', type: 'number', required: true },
-      { key: 'startDate', label: 'Start Date', type: 'date', required: true },
-      { key: 'endDate', label: 'End Date', type: 'date', required: true },
-      { key: 'status', label: 'Period Status', type: 'select', options: ['Open', 'Closed', 'Suspended'], required: true },
-      { key: 'description', label: 'Description', type: 'textarea' }
-    ],
-    uniqueFields: ['code', 'name'],
-    statuses: ['Open', 'Closed', 'Suspended'],
-    allowClose: true
-  },
   'misc-cart': {
     title: 'Cart', section: 'carts', prefix: 'CART',
     fields: [
@@ -272,19 +257,6 @@ export default function MiscLibrary({ moduleKey }) {
       setMessage({ type: 'error', text: 'Complete all required fields before saving.' });
       return;
     }
-    if (record.startDate && record.endDate) {
-      if (record.startDate > record.endDate) {
-        setMessage({ type: 'error', text: 'The end date must be on or after the start date.' });
-        return;
-      }
-      const overlaps = records.some(existing => existing.id !== record.id
-        && record.startDate <= existing.endDate
-        && record.endDate >= existing.startDate);
-      if (overlaps) {
-        setMessage({ type: 'error', text: 'This accounting period overlaps an existing period.' });
-        return;
-      }
-    }
     const duplicate = records.some(existing => existing.id !== record.id && definition.uniqueFields?.some(key =>
       String(existing[key] || '').trim().toLowerCase() === String(record[key] || '').trim().toLowerCase()
       && String(record[key] || '').trim()
@@ -330,13 +302,6 @@ export default function MiscLibrary({ moduleKey }) {
     setMessage({ type: 'success', text: `${definition.title} ${nextStatus.toLowerCase()}.` });
   };
 
-  const closePeriod = record => {
-    if (!canApprove) { setMessage({ type: 'error', text: 'You do not have Approve permission.' }); return; }
-    if (!window.confirm(`Close accounting period "${record.name}"?`)) return;
-    persistRecords(records.map(existing => existing.id === record.id ? { ...existing, status: 'Closed' } : existing));
-    logActivity('Closed Accounting Period', definition.title, 'Update', record.code);
-    setMessage({ type: 'success', text: 'Accounting period closed.' });
-  };
 
   return <div className="misc-library">
     <div className="page-heading">
@@ -367,7 +332,6 @@ export default function MiscLibrary({ moduleKey }) {
               {record.status === 'Active' || record.status === 'Inactive'
                 ? <button type="button" disabled={!canEdit} onClick={() => changeStatus(record)}>{record.status === 'Active' ? 'Deactivate' : 'Activate'}</button>
                 : null}
-              {definition.allowClose && record.status === 'Open' && <button type="button" disabled={!canApprove} onClick={() => closePeriod(record)}>Close Period</button>}
               <button type="button" className="danger" disabled={!canDelete} onClick={() => deleteRecord(record)}>Delete</button>
             </td>
           </tr>)}</tbody>

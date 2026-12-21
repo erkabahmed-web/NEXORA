@@ -189,7 +189,6 @@ export const companyPreferenceModules = {
   salesOperations: [
     { id: 'cash-sales', name: 'Cash Sales', category: 'Sales Operations', description: 'Record and manage cash sales.' },
     { id: 'credit-sales', name: 'Credit Sales', category: 'Sales Operations', description: 'Record and manage credit sales.' },
-    { id: 'sales-adjustment', name: 'Sales Adjustment', category: 'Sales Operations', description: 'Manage adjustments to sales.' },
     { id: 'sales-return', name: 'Sales Return', category: 'Sales Operations', description: 'Manage returned sales.' }
   ],
   inventoryOperations: [
@@ -230,7 +229,7 @@ export const accessControlCategories = [
     ['backup', 'Backup & Restore']
   ]},
   { id: 'business-libraries', title: 'Business Libraries', modules: [
-    ['employee', 'Employee Management'], ['misc-accounting-period', 'Accounting Period'], ['misc-cart', 'Cart'],
+    ['employee', 'Employee Management'], ['misc-cart', 'Cart'],
     ['misc-countries-languages', 'Countries and Languages'], ['misc-currency', 'Currency'],
     ['misc-voucher', 'Voucher'], ['misc-activity', 'Activity'], ['misc-payment-methods', 'Payment Methods'],
     ['misc-inquiry-gender', 'Gender'], ['misc-inquiry-employee-identification', 'Employee Identification'],
@@ -245,12 +244,8 @@ export const accessControlCategories = [
   { id: 'business-entities', title: 'Business Entities', modules: [
     ['customer', 'Customer'], ['supplier', 'Supplier']
   ]},
-  { id: 'business-operations', title: 'Business Operations', modules: [
-    ['sales-vouchers', 'Prepare Vouchers']
-  ]},
   { id: 'sales', title: 'Sales', modules: [
-    ['sales-vouchers', 'Sales Vouchers'], ['cash-sales', 'Cash Sales'], ['credit-sales', 'Credit Sales'],
-    ['sales-adjustment', 'Sales Adjustment'], ['sales-return', 'Sales Return']
+    ['cash-sales', 'Cash Sales'], ['credit-sales', 'Credit Sales'], ['sales-return', 'Sales Return']
   ]},
   { id: 'inventory-operations', title: 'Inventory Operations', modules: [
     ['purchase-order', 'Purchase Order'], ['goods-receiving', 'Goods Receiving'],
@@ -300,15 +295,15 @@ function defaultRolePermissions(name) {
   const matrix = createPermissionMatrix(false);
   const modules = new Set(permissionModules.map(module => module.id));
   const groups = {
-    'General Manager': ['dashboard', 'calendar', 'activity-log', 'item', 'product', 'service', 'employee', 'customer', 'supplier', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption', 'report-executive-dashboard', 'report-consolidated-business-performance', 'report-financial-position', 'report-inventory-stock'],
-    'Finance Manager': ['dashboard', 'calendar', 'activity-log', 'customer', 'supplier', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'report-executive-dashboard', 'report-consolidated-business-performance', 'report-financial-position'],
-    Accountant: ['dashboard', 'calendar', 'customer', 'supplier', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'report-executive-dashboard', 'report-consolidated-business-performance', 'report-financial-position'],
-    'Sales Manager': ['dashboard', 'calendar', 'item', 'product', 'service', 'customer', 'sales-vouchers', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'report-executive-dashboard', 'report-consolidated-business-performance'],
-    'Sales Officer': ['dashboard', 'customer', 'item', 'product', 'service', 'sales-vouchers', 'cash-sales', 'credit-sales'],
+    'General Manager': ['dashboard', 'calendar', 'activity-log', 'item', 'product', 'service', 'employee', 'customer', 'supplier', 'cash-sales', 'credit-sales', 'sales-return', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption', 'report-executive-dashboard', 'report-consolidated-business-performance', 'report-financial-position', 'report-inventory-stock'],
+    'Finance Manager': ['dashboard', 'calendar', 'activity-log', 'customer', 'supplier', 'cash-sales', 'credit-sales', 'sales-return', 'purchase-order', 'report-executive-dashboard', 'report-consolidated-business-performance', 'report-financial-position'],
+    Accountant: ['dashboard', 'calendar', 'customer', 'supplier', 'cash-sales', 'credit-sales', 'sales-return', 'purchase-order', 'report-executive-dashboard', 'report-consolidated-business-performance', 'report-financial-position'],
+    'Sales Manager': ['dashboard', 'calendar', 'item', 'product', 'service', 'customer', 'cash-sales', 'credit-sales', 'sales-return', 'report-executive-dashboard', 'report-consolidated-business-performance'],
+    'Sales Officer': ['dashboard', 'customer', 'item', 'product', 'service', 'cash-sales', 'credit-sales'],
     'Inventory Manager': ['dashboard', 'calendar', 'item', 'product', 'supplier', 'misc-store', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption', 'report-executive-dashboard', 'report-consolidated-business-performance', 'report-inventory-stock'],
     'Inventory Officer': ['dashboard', 'item', 'product', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'item-consumption'],
     'HR Manager': ['dashboard', 'calendar', 'employee', 'settings-security-user-management', 'settings-department-management', 'report-employee'],
-    Auditor: ['dashboard', 'activity-log', 'settings-audit-logs', 'report-executive-dashboard', 'report-consolidated-business-performance', 'report-financial-position', 'report-inventory-stock', 'cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption']
+    Auditor: ['dashboard', 'activity-log', 'settings-audit-logs', 'report-executive-dashboard', 'report-consolidated-business-performance', 'report-financial-position', 'report-inventory-stock', 'cash-sales', 'credit-sales', 'sales-return', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue', 'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption']
   };
   if (name === 'Super Administrator' || name === 'System Administrator') return createPermissionMatrix(true);
   const allowedModules = groups[name] || [];
@@ -559,7 +554,6 @@ export const seedData = {
   companyPreferences: createDefaultCompanyPreferences(),
   systemLibrary: {},
   miscLibraries: {
-    accountingPeriods: [],
     carts: [],
     countriesLanguages: [
       { id: 'COUNTRY-ET', code: 'ET', name: 'Ethiopia', countryCode: 'ET', dialingCode: '+251', officialLanguage: 'Amharic', additionalLanguages: 'Afan Oromo, Tigrinya, Somali, Afar', nationality: 'Ethiopian', status: 'Active' }

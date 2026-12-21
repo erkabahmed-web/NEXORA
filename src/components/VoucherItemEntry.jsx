@@ -114,12 +114,15 @@ export default function VoucherItemEntry({
   const lineUnitPrice = line => numberValue(line[unitPriceKey]);
   const lineDiscount = line => numberValue(line[discountKey]);
   const lineTax = line => numberValue(line[taxKey]);
+  const lineTaxAmount = line => {
+    const gross = lineQuantity(line) * lineUnitPrice(line);
+    const taxable = Math.max(0, gross - lineDiscount(line));
+    return Math.max(0, taxable * lineTax(line) / 100);
+  };
   const lineTotal = line => {
     const gross = lineQuantity(line) * lineUnitPrice(line);
     if (moduleKey === 'cash-sales' || moduleKey === 'credit-sales' || moduleKey === 'purchase-order') {
-      const taxable = Math.max(0, gross - lineDiscount(line));
-      const taxAmount = taxKey === 'taxRate' ? taxable * lineTax(line) / 100 : lineTax(line);
-      return Math.max(0, taxable + taxAmount);
+      return Math.max(0, gross - lineDiscount(line) + lineTaxAmount(line));
     }
     return gross;
   };
@@ -253,7 +256,7 @@ export default function VoucherItemEntry({
           disabled={disabled} onChange={event => updateDraft(unitPriceKey, event.target.value)} /></label>}
         {discountKey && <label><span>Discount</span><input type="number" min="0" step="any" value={draft[discountKey] ?? 0}
           disabled={disabled} onChange={event => updateDraft(discountKey, event.target.value)} /></label>}
-        {taxKey && <label><span>Tax</span><input type="number" min="0" step="any" value={draft[taxKey] ?? 0}
+        {taxKey && <label><span>Tax Rate (%)</span><input type="number" min="0" max="100" step="any" value={draft[taxKey] ?? 0}
           disabled={disabled} onChange={event => updateDraft(taxKey, event.target.value)} /></label>}
         {(lineConfig.extraFields || []).map(([key, label]) => <label key={key}><span>{label}</span><input type="number" min="0" step="any" value={draft[key] ?? 0}
           disabled={disabled} onChange={event => updateDraft(key, event.target.value)} /></label>)}
@@ -268,7 +271,8 @@ export default function VoucherItemEntry({
             <th>Trade Element</th><th>UOM</th><th>{lineConfig.quantityLabel || 'Quantity'}</th>
             {unitPriceKey && <th>{unitPriceKey === 'unitCost' ? 'Unit Cost' : 'Unit Price'}</th>}
             {discountKey && <th>Discount</th>}
-            {taxKey && <th>Tax</th>}
+            {taxKey && <th>Tax Rate (%)</th>}
+            {taxKey && <th>Tax Amount</th>}
             {(lineConfig.extraFields || []).map(([key, label]) => <th key={key}>{label}</th>)}
             {unitPriceKey && <th>Line Total</th>}
             <th>Balance After</th><th>Actions</th>
@@ -278,6 +282,7 @@ export default function VoucherItemEntry({
             {unitPriceKey && <td className="numeric-cell">{formatCurrency(lineUnitPrice(line))}</td>}
             {discountKey && <td className="numeric-cell">{formatCurrency(lineDiscount(line))}</td>}
             {taxKey && <td className="numeric-cell">{formatCurrency(lineTax(line))}</td>}
+            {taxKey && <td className="numeric-cell">{formatCurrency(lineTaxAmount(line))}</td>}
             {(lineConfig.extraFields || []).map(([key]) => <td key={key} className="numeric-cell">{quantityText(line[key])}</td>)}
             {unitPriceKey && <td className="numeric-cell">{formatCurrency(lineTotal(line))}</td>}
             <td className="numeric-cell">{projectedForLine(line) === null ? '—' : `${quantityText(projectedForLine(line))} ${line.uom || ''}`}</td>

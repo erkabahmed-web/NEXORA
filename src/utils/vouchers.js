@@ -1,10 +1,8 @@
 import { getData, getSession, getCompanyCode as getAuthenticatedCompanyCode } from '../services/storage.js';
 
 export const VOUCHER_PREFIXES = {
-  'sales-vouchers': 'PV',
   'cash-sales': 'CS',
   'credit-sales': 'CRS',
-  'sales-adjustment': 'SAD',
   'sales-return': 'SRT',
   'purchase-order': 'POV',
   'goods-receiving': 'GRV',
@@ -19,10 +17,8 @@ export const VOUCHER_PREFIXES = {
 const VOUCHER_SEQUENCES_KEY = 'nexora_voucher_sequences';
 
 const RECORD_SECTIONS = {
-  'sales-vouchers': 'salesVouchers',
   'cash-sales': 'sales',
   'credit-sales': 'creditSales',
-  'sales-adjustment': 'salesAdjustments',
   'sales-return': 'salesReturns',
   'purchase-order': 'purchaseOrders',
   'goods-receiving': 'goodsReceipts',
@@ -126,11 +122,12 @@ export function calculateOperationTotals(operation, lines, lineConfig = {}) {
     const quantity = Math.max(0, Number(line[quantityKey] ?? line.quantity ?? 0));
     const unitPrice = unitPriceKey ? Math.max(0, Number(line[unitPriceKey] ?? 0)) : 0;
     const discount = discountKey ? Math.max(0, Number(line[discountKey] ?? 0)) : 0;
-    const tax = taxKey ? Math.max(0, Number(line[taxKey] ?? 0)) : 0;
+    const taxRate = taxKey ? Math.max(0, Number(line[taxKey] ?? 0)) : 0;
     const gross = quantity * unitPrice;
     const taxable = Math.max(0, gross - discount);
+    const tax = taxable * taxRate / 100;
 
-    if (['sales-return', 'store-return', 'sales-adjustment'].includes(operation)) {
+    if (['sales-return', 'store-return'].includes(operation)) {
       result.subtotal += taxable;
       result.discount += discount;
       result.tax += tax;

@@ -19,22 +19,22 @@ const allModuleIds = Object.values(companyPreferenceModules).flat().map(module =
 const businessTypeModules = {
   'Retail Business': allModuleIds,
   'Wholesale Business': [
-    'item', 'product', 'customer', 'supplier', 'cash-sales', 'credit-sales', 'sales-adjustment',
+    'item', 'product', 'customer', 'supplier', 'cash-sales', 'credit-sales',
     'sales-return', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue',
     'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption'
   ],
   'Manufacturing Business': allModuleIds,
   'Service Business': [
-    'service', 'customer', 'supplier', 'cash-sales', 'credit-sales', 'sales-adjustment',
+    'service', 'customer', 'supplier', 'cash-sales', 'credit-sales',
     'sales-return', 'purchase-order', 'goods-receiving'
   ],
   'Trading Business': [
-    'item', 'product', 'customer', 'supplier', 'cash-sales', 'credit-sales', 'sales-adjustment',
+    'item', 'product', 'customer', 'supplier', 'cash-sales', 'credit-sales',
     'sales-return', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue',
     'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption'
   ],
   'Distribution Business': [
-    'item', 'product', 'customer', 'supplier', 'cash-sales', 'credit-sales', 'sales-adjustment',
+    'item', 'product', 'customer', 'supplier', 'cash-sales', 'credit-sales',
     'sales-return', 'purchase-order', 'goods-receiving', 'store-request', 'store-issue',
     'store-transfer', 'store-return', 'stock-adjustment', 'item-consumption'
   ],

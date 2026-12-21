@@ -22,14 +22,13 @@ const menu = [
       ['Employee', 'employee'], ['Customer', 'customer'], ['Supplier', 'supplier']
     ]},
     { title: 'Miscellaneous', icon: 'misc', entries: [
-      { title: 'Accounting Period', key: 'misc-accounting-period', icon: 'accounting' },
       { title: 'Store', key: 'misc-store', icon: 'store' },
       { title: 'Unit of Measurement', key: 'misc-unit-of-measurement', icon: 'uom' }
     ]}
   ]},
   { title: 'Business Operations', icon: 'operations', children: [
     { title: 'Sales', icon: 'sales', items: [
-      ['Cash Sales', 'cash-sales'], ['Credit Sales', 'credit-sales'], ['Sales Adjustment', 'sales-adjustment'], ['Sales Return', 'sales-return']
+      ['Cash Sales', 'cash-sales'], ['Credit Sales', 'credit-sales'], ['Sales Return', 'sales-return']
     ]},
     { title: 'Inventory', icon: 'inventory', items: [
       ['Purchase Order', 'purchase-order'], ['Goods Receiving', 'goods-receiving'], ['Store Request', 'store-request'], ['Store Issue', 'store-issue'],
@@ -90,7 +89,7 @@ export default function Layout({ session, onLogout, companyPreferences, accessRe
     if (location.pathname.startsWith('/settings/')) {
       setOpen(current => ({ ...current, systemSettings: true }));
     }
-    if (['misc-accounting-period', 'misc-store', 'misc-unit-of-measurement'].includes(moduleKey)) {
+    if (['misc-store', 'misc-unit-of-measurement'].includes(moduleKey)) {
       setOpen(current => ({ ...current, c0: true, 'c0-2': true }));
     }
   }, [location.pathname]);
@@ -310,8 +309,8 @@ const sidebarIcons = {
   'misc-inquiry-gender': UsersRound, 'misc-inquiry-employee-identification': UserRound,
   'misc-inquiry-personal-identification-type': FileText, 'misc-inquiry-religion': UsersRound,
   'misc-inquiry-business-type': Building2, 'misc-inquiry-organization-identification-type': FileText,
-  'misc-inquiry-organization-unit-type': Building2,   'sales-vouchers': ReceiptText, 'cash-sales': ShoppingCart, 'credit-sales': CreditCard,
-  'sales-adjustment': FileText, 'sales-return': ShoppingCart, 'purchase-order': FileText,
+  'misc-inquiry-organization-unit-type': Building2, 'cash-sales': ShoppingCart, 'credit-sales': CreditCard,
+  'sales-return': ShoppingCart, 'purchase-order': FileText,
   'goods-receiving': Package, 'store-request': ListChecks, 'store-issue': Package,
   'store-transfer': Workflow, 'store-return': Workflow, 'stock-adjustment': Settings2,
   'item-consumption': Package, 'report-sales-management': BarChart3, 'report-stock-transactions': ListChecks,

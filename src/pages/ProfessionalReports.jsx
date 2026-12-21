@@ -132,44 +132,94 @@ function inferColumns(rows, data, reportId) {
 
 function buildInventoryRows(data, from, to, category, product, branch) {
   const itemRecords = [...(data.items || []), ...(data.products || [])];
+  const normalize = value => String(value ?? '').trim().toLowerCase();
+  const findItem = row => itemRecords.find(candidate =>
+    (row.itemId && candidate.id === row.itemId)
+    || [candidate.id, candidate.code, candidate.name].some(value =>
+      value && normalize(value) === normalize(row.item)
+    )
+  );
+  const storeFor = value => (data.stores || []).find(store =>
+    [store.id, store.code, store.name].some(identity => identity && normalize(identity) === normalize(value))
+  );
+  const locationMatches = row => {
+    if (!branch) return true;
+    const selectedStore = storeFor(branch);
+    if (selectedStore) {
+      return [selectedStore.id, selectedStore.code, selectedStore.name]
+        .some(identity => identity && [row.storeId, row.store, row.branch].some(value => normalize(value) === normalize(identity)));
+    }
+    return [row.branch, row.store, row.storeId].some(value => normalize(value) === normalize(branch));
+  };
+  const displayName = row => findItem(row)?.name || row.item || '';
   const names = [...new Set([
     ...itemRecords.map(row => row.name).filter(Boolean),
-    ...(data.stockBalances || []).map(row => row.item).filter(Boolean)
+    ...(data.stockBalances || []).map(displayName).filter(Boolean),
+    ...(data.openingBalances || []).map(displayName).filter(Boolean),
+    ...(data.stockMovements || []).map(displayName).filter(Boolean)
   ])];
 
   return names.map(name => {
-    const item = itemRecords.find(record => record.name === name || record.code === name);
+    const item = itemRecords.find(record => normalize(record.name) === normalize(name))
+      || itemRecords.find(record => normalize(record.code) === normalize(name));
+    const matchesItem = row => item
+      ? (row.itemId && row.itemId === item.id)
+        || [item.id, item.code, item.name].some(value => value && normalize(value) === normalize(row.item))
+      : normalize(row.item) === normalize(name);
     const currentBalances = (data.stockBalances || []).filter(row =>
-      row.item === name && (!branch || row.store === branch || row.branch === branch)
+      matchesItem(row) && locationMatches(row)
     );
     const closing = currentBalances.reduce((sum, row) => sum + numberValue(row.quantity), 0);
     const openingBalanceRows = (data.openingBalances || [])
-      .filter(row => row.item === name && (!from || dateValue(row) <= from));
+      .filter(row => matchesItem(row) && (!from || dateValue(row) <= from) && locationMatches(row));
     const openingFromBalances = openingBalanceRows.reduce((sum, row) => sum + numberValue(row.quantity || row.beginningQuantity), 0);
+    const openingReferences = new Set(openingBalanceRows.flatMap(row => [row.id, row.reference].filter(Boolean).map(String)));
+    const isOpeningMovement = row => openingReferences.has(String(row.reference || ''))
+      || /^\s*(beginning|opening) balance/i.test(String(row.description || ''));
+    const beforePeriodMovements = (data.stockMovements || []).filter(row =>
+      matchesItem(row) && from && dateValue(row) < from
+      && locationMatches(row)
+      && !isOpeningMovement(row)
+      && !/(cancellation|cancelled|void)/i.test(row.description || '')
+    );
+    const openingMovementDelta = beforePeriodMovements
+      .reduce((sum, row) => sum + numberValue(row.received) - numberValue(row.issued), 0);
+    const openingAdjustments = (data.stockAdjustments || [])
+      .filter(row => matchesItem(row) && isPosted(row) && (!from || dateValue(row) < from) && locationMatches(row))
+      .reduce((sum, row) => sum + numberValue(row.physicalQuantity) - numberValue(row.systemQuantity), 0);
 
     const periodMovements = (data.stockMovements || []).filter(row =>
-      row.item === name && inDateRange(row, from, to)
-      && (!branch || row.store === branch || row.branch === branch)
+      matchesItem(row) && inDateRange(row, from, to)
+      && locationMatches(row)
+      && !isOpeningMovement(row)
     );
-    const stockIn = periodMovements
-      .filter(row => !/(transfer|cancellation|adjustment)/i.test(row.description || ''))
+    const movementStockIn = periodMovements
+      .filter(row => !/(cancellation|cancelled|void)/i.test(row.description || ''))
       .reduce((sum, row) => sum + numberValue(row.received), 0);
-    const stockOut = periodMovements
-      .filter(row => !/(transfer|cancellation|adjustment)/i.test(row.description || ''))
+    const movementStockOut = periodMovements
+      .filter(row => !/(cancellation|cancelled|void)/i.test(row.description || ''))
       .reduce((sum, row) => sum + numberValue(row.issued), 0);
 
     const adjustments = (data.stockAdjustments || [])
-      .filter(row => row.item === name && isPosted(row) && inDateRange(row, from, to))
+      .filter(row => matchesItem(row) && isPosted(row) && inDateRange(row, from, to) && locationMatches(row))
       .reduce((sum, row) => sum + numberValue(row.physicalQuantity) - numberValue(row.systemQuantity), 0);
     const returns = (data.storeReturns || [])
-      .filter(row => row.item === name && isPosted(row) && inDateRange(row, from, to))
+      .filter(row => matchesItem(row) && isPosted(row) && inDateRange(row, from, to) && locationMatches(row))
       .reduce((sum, row) => sum + numberValue(row.quantity), 0);
-    const openingStock = openingFromBalances
-      || Math.max(0, closing - stockIn - returns + stockOut - adjustments);
-    const closingStock = openingStock + stockIn + returns - stockOut + adjustments;
-    const unitCost = currentBalances.length
-      ? numberValue(currentBalances[0].unitCost || stockCost(data, name))
-      : numberValue(stockCost(data, name));
+    const stockIn = movementStockIn + Math.max(0, adjustments);
+    const stockOut = movementStockOut + Math.max(0, -adjustments);
+    let openingStock = openingFromBalances + openingMovementDelta + openingAdjustments;
+    let closingStock = openingStock + stockIn - stockOut;
+    const today = new Date().toISOString().slice(0, 10);
+    if (currentBalances.length && (!to || to >= today)) {
+      closingStock = closing;
+      openingStock = closingStock - stockIn + stockOut;
+    }
+    const currentValue = currentBalances.reduce((sum, row) =>
+      sum + numberValue(row.totalCost ?? numberValue(row.quantity) * numberValue(row.unitCost || stockCost(data, name))), 0);
+    const unitCost = currentBalances.length && closing !== 0
+      ? currentValue / closing
+      : numberValue(currentBalances[0]?.unitCost || stockCost(data, name));
     const minimum = numberValue(item?.minimumStock || item?.reorderLevel);
     const status = closingStock <= 0 ? 'Out of Stock' : closingStock <= minimum ? 'Low Stock' : 'Available';
 
@@ -183,7 +233,9 @@ function buildInventoryRows(data, from, to, category, product, branch) {
       closingStock,
       uom: item?.uom || item?.unit || currentBalances[0]?.uom || '',
       unitCost,
-      totalValue: closingStock * unitCost,
+      totalValue: currentBalances.length && (!to || to >= today)
+        ? currentValue
+        : closingStock * unitCost,
       returns,
       status
     };
@@ -201,7 +253,7 @@ export default function ProfessionalReports({ reportId }) {
   const initialPreset = presetDates('this-year');
   const [from, setFrom] = useState(initialPreset[0]);
   const [to, setTo] = useState(initialPreset[1]);
-  const [branch, setBranch] = useState(data.company?.branch || '');
+  const [branch, setBranch] = useState(reportId === 'report-inventory-stock' ? '' : data.company?.branch || '');
   const [business, setBusiness] = useState('');
   const [category, setCategory] = useState('');
   const [product, setProduct] = useState('');
@@ -390,7 +442,9 @@ export default function ProfessionalReports({ reportId }) {
     ...(data.items || []).map(row => row.name),
     ...(data.products || []).map(row => row.name)
   ].filter(Boolean))];
-  const branchOptions = [...new Set([data.company?.branch, ...(data.stores || []).map(row => row.name)].filter(Boolean))];
+  const branchOptions = report.id === 'report-inventory-stock'
+    ? [...new Set((data.stores || []).map(row => row.name).filter(Boolean))]
+    : [...new Set([data.company?.branch, ...(data.stores || []).map(row => row.name)].filter(Boolean))];
 
   const columns = inferColumns(searchedRows, data, report.id);
 
@@ -398,7 +452,7 @@ export default function ProfessionalReports({ reportId }) {
     setPreset('custom');
     setFrom('');
     setTo('');
-    setBranch(data.company?.branch || '');
+    setBranch(report.id === 'report-inventory-stock' ? '' : data.company?.branch || '');
     setBusiness('');
     setCategory('');
     setProduct('');
@@ -445,7 +499,7 @@ export default function ProfessionalReports({ reportId }) {
       wch: Math.max(14, Math.min(32, column.label.length + 4))
     }));
     XLSX.utils.book_append_sheet(workbook, detailSheet, 'Details');
-    XLSX.writeFile(workbook, `${report.title.replace(/[^a-z0-9]+/gi, '-').toLower()}.xlsx`);
+    XLSX.writeFile(workbook, `${report.title.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.xlsx`);
   };
 
   const exportPdf = async () => {
@@ -496,7 +550,7 @@ export default function ProfessionalReports({ reportId }) {
         doc.text(`Page ${pageData.pageNumber}`, doc.internal.pageSize.getWidth() - 20, doc.internal.pageSize.getHeight() - 8, { align: 'right' });
       }
     });
-    doc.save(`${report.title.replace(/[^a-z0-9]+/gi, '-').toLower()}.pdf`);
+    doc.save(`${report.title.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.pdf`);
   };
 
   const sortBy = key => {
@@ -541,7 +595,7 @@ export default function ProfessionalReports({ reportId }) {
           </Field>
           <Field label="Date from"><input type="date" value={from} onChange={event => { setPreset('custom'); setFrom(event.target.value); setPage(1); }} /></Field>
           <Field label="Date to"><input type="date" value={to} onChange={event => { setPreset('custom'); setTo(event.target.value); setPage(1); }} /></Field>
-          <Field label="Branch / Store">
+          <Field label={report.id === 'report-inventory-stock' ? 'Warehouse' : 'Branch / Store'}>
             <select value={branch} onChange={event => setBranch(event.target.value)}>
               <option value="">All branches</option>{branchOptions.map(value => <option key={value}>{value}</option>)}
             </select>

@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
-import { Construction, Eye } from 'lucide-react';
+import { Construction, Eye, Settings } from 'lucide-react';
 import { getActiveDepartments, getCompanyPreferenceModule, getCompanyPreferences, getData, getPasswordPolicy, validatePassword, updateData, deleteData, generateReferenceNumber, logActivity, clearData, saveData, getStockBalance, getSession, hasPermission, isCompanyModuleActive } from '../services/storage';
 import TradeElements, { getTradeElementKey, getTradeElementName, TradeElementSelector } from '../components/TradeElements';
 import VoucherPreview from '../components/VoucherPreview';
@@ -12,7 +12,6 @@ import { REPORTS } from '../utils/reporting';
 
 const MiscLibrary = lazy(() => import('./MiscLibrary'));
 const SystemLibrary = lazy(() => import('./SystemLibrary'));
-const SalesVouchers = lazy(() => import('./SalesVouchers'));
 const ProfessionalReports = lazy(() => import('./ProfessionalReports'));
 
 const configs = {
@@ -24,16 +23,15 @@ const configs = {
   supplier:{title:'Suppliers',section:'suppliers',fields:[['code','Supplier Code'],['supplierType','Supplier Type','select:Personal,Organizational'],['name','Name / Organization'],['phone','Phone'],['email','Email'],['address','Address'],['identification','Tax Identification'],['contactPerson','Contact Person']]},
   'cash-sales':{title:'Cash Sales',section:'sales',transaction:true,stockEffect:'sale',fields:[['customer','Customer','customer'],['item','Trade Element','item'],['quantity','Quantity','number'],['unitPrice','Unit Price','number'],['discount','Discount','number'],['tax','Tax','number'],['paymentMethod','Payment Method','payment-method'],['amountPaid','Amount Paid','number']]},
   'credit-sales':{title:'Credit Sales',section:'creditSales',transaction:true,stockEffect:'sale',fields:[['customer','Customer','customer'],['item','Trade Element','item'],['quantity','Quantity','number'],['unitPrice','Unit Price','number'],['discount','Discount','number'],['tax','Tax','number'],['paymentMethod','Payment Method','payment-method'],['dueDate','Due Date','date'],['amountPaid','Amount Paid','number']]},
-  'sales-adjustment':{title:'Sales Adjustments',section:'salesAdjustments',transaction:true,fields:[['salesReference','Original Sales Reference'],['item','Trade Element','item'],['quantity','Quantity','number'],['adjustmentDate','Adjustment Date','date'],['reason','Adjustment Reason'],['previousAmount','Previous Amount','number'],['adjustedAmount','Adjusted Amount','number'],['status','Status','select:Pending,Approved,Rejected']]},
   'sales-return':{title:'Sales Returns',section:'salesReturns',transaction:true,fields:[['salesReference','Original Sales Reference'],['customer','Customer','customer'],['item','Trade Element','item'],['quantity','Returned Quantity','number'],['reason','Return Reason'],['refundAmount','Refund Amount','number'],['status','Status','select:Pending,Accepted,Rejected']]},
   'purchase-order':{title:'Purchase Orders',section:'purchaseOrders',transaction:true,fields:[['supplier','Supplier','supplier'],['orderDate','Order Date','date'],['expectedDate','Expected Delivery','date'],['item','Trade Element','item'],['quantity','Quantity','number'],['unitCost','Unit Cost','number'],['discount','Discount','number'],['tax','Tax','number'],['status','Status','select:Pending,Ordered,Received,Cancelled']]},
   'goods-receiving':{title:'Goods Receiving',section:'goodsReceipts',transaction:true,stockEffect:'receive',fields:[['purchaseReference','Purchase Order Reference'],['supplier','Supplier','supplier'],['item','Trade Element','item'],['receivedQuantity','Received Quantity','number'],['damagedQuantity','Damaged Quantity','number'],['store','Store','store'],['batchNumber','Batch Number'],['expiryDate','Expiry Date','date'],['receivingDate','Receiving Date','date']]},
   'store-request':{title:'Store Requests',section:'storeRequests',transaction:true,fields:[['department','Department'],['employee','Employee','employee'],['item','Trade Element','item'],['quantity','Requested Quantity','number'],['purpose','Purpose'],['remarks','Remarks'],['requestDate','Request Date','date'],['status','Status','select:Pending,Approved,Rejected']]},
   'store-issue':{title:'Store Issues',section:'storeIssues',transaction:true,stockEffect:'issue',fields:[['requestReference','Store Request Reference'],['issuingStore','Issuing Store','store'],['department','Receiving Department'],['item','Trade Element','item'],['issuedQuantity','Issued Quantity','number'],['issuingEmployee','Issuing Employee','employee'],['receivingEmployee','Receiving Employee','employee'],['issueDate','Issue Date','date']]},
   'store-transfer':{title:'Store Transfers',section:'storeTransfers',transaction:true,stockEffect:'transfer',fields:[['sourceStore','Source Store','store'],['destinationStore','Destination Store','store'],['item','Trade Element','item'],['quantity','Quantity','number'],['reason','Transfer Reason'],['authorizedEmployee','Authorized Employee','employee'],['transferDate','Transfer Date','date'],['status','Status','select:Pending,Approved,Completed']]},
-  'store-return':{title:'Store Returns',section:'storeReturns',transaction:true,fields:[['issueReference','Original Issue Reference'],['employee','Returning Employee','employee'],['store','Store','store'],['item','Trade Element','item'],['quantity','Returned Quantity','number'],['condition','Return Condition','select:Good,Damaged,Lost'],['reason','Reason'],['returnDate','Return Date','date']]},
+  'store-return':{title:'Store Returns',section:'storeReturns',transaction:true,stockEffect:'return',fields:[['issueReference','Original Issue Reference'],['employee','Returning Employee','employee'],['store','Store','store'],['item','Trade Element','item'],['quantity','Returned Quantity','number'],['condition','Return Condition','select:Good,Damaged,Lost'],['reason','Reason'],['returnDate','Return Date','date']]},
   'stock-adjustment':{title:'Stock Adjustments',section:'stockAdjustments',transaction:true,stockEffect:'adjust',fields:[['item','Trade Element','item'],['store','Store','store'],['systemQuantity','System Quantity','number'],['physicalQuantity','Physical Quantity','number'],['reason','Adjustment Reason'],['adjustmentDate','Adjustment Date','date'],['authorizedEmployee','Authorized Employee','employee'],['status','Status','select:Pending,Approved,Rejected']]},
-  'item-consumption':{title:'Item Consumption',section:'consumptions',transaction:true,fields:[['department','Department'],['item','Trade Element','item'],['quantity','Quantity Consumed','number'],['consumptionDate','Consumption Date','date'],['purpose','Purpose'],['employee','Responsible Employee','employee'],['remarks','Remarks']]},
+  'item-consumption':{title:'Item Consumption',section:'consumptions',transaction:true,stockEffect:'consume',fields:[['department','Department'],['item','Trade Element','item'],['quantity','Quantity Consumed','number'],['consumptionDate','Consumption Date','date'],['purpose','Purpose'],['employee','Responsible Employee','employee'],['remarks','Remarks']]},
   'opening-balance':{title:'Beginning Balance',section:'openingBalances',transaction:true,stockEffect:'opening',fields:[['item','Item','item'],['store','Store','store'],['date','Beginning Balance Date','date'],['quantity','Opening Quantity','number'],['unitCost','Unit Cost','number'],['batchNumber','Batch Number'],['expiryDate','Expiry Date','date']]}
 };
 
@@ -72,9 +70,7 @@ function ModuleContent({ moduleKey }){
     return <Suspense fallback={<div className="page-loading" role="status">Loading report...</div>}><ProfessionalReports reportId={moduleKey}/></Suspense>;
   }
   if(['item','product','service','employee','customer','supplier'].includes(moduleKey)) return <SystemLibrary moduleKey={moduleKey}/>;
-  if(moduleKey === 'sales-vouchers') return <SalesVouchers />;
-  if(moduleKey === 'sales-adjustment' || moduleKey === 'sales-return') return <div className="panel misc-disabled-message" role="status"><Construction aria-hidden="true" /><strong>COMING SOON</strong></div>;
-  if(['misc-accounting-period', 'misc-store', 'misc-unit-of-measurement'].includes(moduleKey)) return <MiscLibrary moduleKey={moduleKey} />;
+  if(['misc-store', 'misc-unit-of-measurement'].includes(moduleKey)) return <MiscLibrary moduleKey={moduleKey} />;
   if(moduleKey.startsWith('misc-')) return <div className="panel misc-disabled-message" role="status"><Construction aria-hidden="true" /><strong>COMING SOON</strong></div>;
   if(VOUCHER_PREFIXES[moduleKey]) return <VoucherOperationModule moduleKey={moduleKey} config={configs[moduleKey]} />;
   const [tick,setTick]=useState(0);
@@ -252,11 +248,10 @@ function ModuleContent({ moduleKey }){
 }
 
 const lineSettings = {
-  'cash-sales': { quantityKey: 'quantity', quantityLabel: 'Quantity', unitPriceKey: 'unitPrice', discountKey: 'discount', taxKey: 'tax' },
-  'credit-sales': { quantityKey: 'quantity', quantityLabel: 'Quantity', unitPriceKey: 'unitPrice', discountKey: 'discount', taxKey: 'tax' },
-  'sales-adjustment': { quantityKey: 'quantity', quantityLabel: 'Quantity' },
+  'cash-sales': { quantityKey: 'quantity', quantityLabel: 'Quantity', unitPriceKey: 'unitPrice', discountKey: 'discount', taxKey: 'taxRate' },
+  'credit-sales': { quantityKey: 'quantity', quantityLabel: 'Quantity', unitPriceKey: 'unitPrice', discountKey: 'discount', taxKey: 'taxRate' },
   'sales-return': { quantityKey: 'quantity', quantityLabel: 'Returned Quantity' },
-  'purchase-order': { quantityKey: 'quantity', quantityLabel: 'Quantity', unitPriceKey: 'unitCost', discountKey: 'discount', taxKey: 'tax' },
+  'purchase-order': { quantityKey: 'quantity', quantityLabel: 'Quantity', unitPriceKey: 'unitCost', discountKey: 'discount', taxKey: 'taxRate' },
   'goods-receiving': { quantityKey: 'receivedQuantity', quantityLabel: 'Received Quantity', extraFields: [['damagedQuantity', 'Damaged Quantity']] },
   'store-request': { quantityKey: 'quantity', quantityLabel: 'Requested Quantity' },
   'store-issue': { quantityKey: 'issuedQuantity', quantityLabel: 'Issued Quantity' },
@@ -271,6 +266,59 @@ function localVoucherDate() {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
+function SearchableReferenceField({ label, name, value, options, onSelect }) {
+  return <label>{label}<input
+    name={name}
+    list={`${name}-options`}
+    value={value || ''}
+    onChange={event => onSelect(event.target.value)}
+    placeholder="Search or select reference..."
+  /><datalist id={`${name}-options`}>
+    {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+  </datalist></label>;
+}
+
+function OperationSettingsModal({ moduleKey, title, data, onClose }) {
+  const [settings, setSettings] = useState(() => data.settings?.operationSettings?.[moduleKey] || {
+    taxEnabled: true,
+    defaultTaxRate: 15,
+    taxMode: 'Exclusive',
+    discountEnabled: true,
+    defaultWarehouse: '',
+    printPreview: true,
+    showLogo: true,
+    showTax: true,
+    showDiscount: true
+  });
+  const save = event => {
+    event.preventDefault();
+    const latest = getData();
+    latest.settings = latest.settings || {};
+    latest.settings.operationSettings = latest.settings.operationSettings || {};
+    latest.settings.operationSettings[moduleKey] = settings;
+    saveData(latest);
+    logActivity(`Updated ${title} operation settings`, title, 'Configure');
+    onClose();
+  };
+  return <div className="modal-backdrop" role="presentation">
+    <form className="modal wide" onSubmit={save}>
+      <div className="modal-head"><h2>{title} Settings</h2><button type="button" onClick={onClose}>×</button></div>
+      <div className="form-grid">
+        <label><input type="checkbox" checked={settings.taxEnabled} onChange={event => setSettings(current => ({ ...current, taxEnabled: event.target.checked }))} /> Enable tax</label>
+        <label>Default tax rate (%)<input type="number" min="0" max="100" step="0.01" value={settings.defaultTaxRate} onChange={event => setSettings(current => ({ ...current, defaultTaxRate: Number(event.target.value || 0) }))} /></label>
+        <label>Tax calculation method<select value={settings.taxMode} onChange={event => setSettings(current => ({ ...current, taxMode: event.target.value }))}><option>Exclusive</option><option>Inclusive</option></select></label>
+        <label><input type="checkbox" checked={settings.discountEnabled} onChange={event => setSettings(current => ({ ...current, discountEnabled: event.target.checked }))} /> Enable discounts</label>
+        <label>Default warehouse<select value={settings.defaultWarehouse} onChange={event => setSettings(current => ({ ...current, defaultWarehouse: event.target.value }))}><option value="">Use transaction default</option>{(data.stores || []).filter(store => String(store.status || 'Active').toLowerCase() !== 'inactive').map(store => <option key={store.id || store.name} value={store.name || store.code}>{store.name || store.code}</option>)}</select></label>
+        <label><input type="checkbox" checked={settings.printPreview} onChange={event => setSettings(current => ({ ...current, printPreview: event.target.checked }))} /> Open print preview</label>
+        <label><input type="checkbox" checked={settings.showLogo} onChange={event => setSettings(current => ({ ...current, showLogo: event.target.checked }))} /> Show company logo</label>
+        <label><input type="checkbox" checked={settings.showTax} onChange={event => setSettings(current => ({ ...current, showTax: event.target.checked }))} /> Show tax details</label>
+        <label><input type="checkbox" checked={settings.showDiscount} onChange={event => setSettings(current => ({ ...current, showDiscount: event.target.checked }))} /> Show discount details</label>
+      </div>
+      <div className="form-actions"><button type="button" onClick={onClose}>Cancel</button><button className="primary" type="submit">Save Settings</button></div>
+    </form>
+  </div>;
+}
+
 function VoucherOperationModule({ moduleKey, config }) {
   const [tick, setTick] = useState(0);
   const [search, setSearch] = useState('');
@@ -278,6 +326,7 @@ function VoucherOperationModule({ moduleKey, config }) {
   const [editing, setEditing] = useState(null);
   const [lines, setLines] = useState([]);
   const [preview, setPreview] = useState(null);
+  const [operationSettingsOpen, setOperationSettingsOpen] = useState(false);
   const [message, setMessage] = useState('');
   const [messageType, setMessageType] = useState('error');
   const data = useMemo(() => getData(), [tick]);
@@ -299,6 +348,7 @@ function VoucherOperationModule({ moduleKey, config }) {
   const paymentMethodField = headerFields.find(([key]) => key === 'paymentMethod');
   const remarksField = headerFields.find(([key]) => key === 'remarks');
   const supportsAmountPaid = ['cash-sales', 'credit-sales'].includes(moduleKey);
+  const isSalesOperation = ['cash-sales', 'credit-sales', 'sales-return'].includes(moduleKey);
   const standardFieldKeys = new Set([
     partyField?.[0],
     paymentMethodField?.[0],
@@ -307,7 +357,6 @@ function VoucherOperationModule({ moduleKey, config }) {
   ].filter(Boolean));
   const additionalHeaderFields = headerFields.filter(([key]) => !standardFieldKeys.has(key));
   const dueDateField = additionalHeaderFields.find(([key]) => key === 'dueDate');
-  const isSalesOperation = ['cash-sales', 'credit-sales', 'sales-adjustment', 'sales-return'].includes(moduleKey);
   const items = [
     ...(data.items || []).map(item => ({ ...item, type: 'Item' })),
     ...(data.products || []).map(item => ({ ...item, type: 'Product' })),
@@ -328,7 +377,11 @@ function VoucherOperationModule({ moduleKey, config }) {
     [lineConfig.quantityKey]: 1,
     ...(lineConfig.unitPriceKey ? { [lineConfig.unitPriceKey]: 0 } : {}),
     ...(lineConfig.discountKey ? { [lineConfig.discountKey]: 0 } : {}),
-    ...(lineConfig.taxKey ? { [lineConfig.taxKey]: 0 } : {}),
+    ...(lineConfig.taxKey ? {
+      [lineConfig.taxKey]: data.settings?.operationSettings?.[moduleKey]?.taxEnabled === false
+        ? 0
+        : Number(data.settings?.operationSettings?.[moduleKey]?.defaultTaxRate || 0)
+    } : {}),
     ...(lineConfig.extraFields || []).reduce((result, [key]) => ({ ...result, [key]: 0 }), {})
   });
 
@@ -351,6 +404,12 @@ function VoucherOperationModule({ moduleKey, config }) {
     defaults.date = defaults.date || localVoucherDate();
     defaults.preparedBy = employee.name;
     if (supportsAmountPaid) defaults.amountPaid = 0;
+    const operationSettings = data.settings?.operationSettings?.[moduleKey];
+    if (operationSettings?.defaultWarehouse) {
+      ['store', 'issuingStore', 'sourceStore'].forEach(key => {
+        if (config.fields.some(([fieldKey]) => fieldKey === key)) defaults[key] = operationSettings.defaultWarehouse;
+      });
+    }
     defaults.status = config.fields.some(([key]) => key === 'status') ? defaults.status : 'Confirmed';
     setEditing(defaults);
     setLines([]);
@@ -409,6 +468,132 @@ function VoucherOperationModule({ moduleKey, config }) {
   const exchangeAmount = Math.max(0, amountPaid - total);
   const formatCurrency = amount => Number(amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const readForm = form => Object.fromEntries(new FormData(form).entries());
+
+  const applyReferenceSelection = referenceValue => {
+    if (!referenceValue) {
+      setEditing(current => ({ ...current }));
+      setLines([]);
+      return;
+    }
+    if (moduleKey === 'goods-receiving') {
+      const purchase = (data.purchaseOrders || []).find(row =>
+        String(row.reference || row.voucherNumber || row.id) === String(referenceValue)
+      );
+      if (!purchase) { notify('The selected purchase order could not be found.'); return; }
+      const sourceLines = Array.isArray(purchase.lines) && purchase.lines.length
+        ? purchase.lines
+        : [purchase];
+      const nextLines = sourceLines.map((line, index) => {
+        const name = line.item || purchase.item || '';
+        const ordered = Number(line.quantity ?? purchase.quantity ?? 0);
+        const received = (data.goodsReceipts || []).reduce((sum, receipt) =>
+          sum + ((receipt.purchaseReference || receipt.purchaseOrderReference) === referenceValue
+            ? (receipt.lines || [receipt]).filter(receiptLine => (receiptLine.item || receipt.item) === name)
+              .reduce((lineSum, receiptLine) => lineSum + Number(receiptLine.receivedQuantity ?? receiptLine.quantity ?? 0)
+                - Number(receiptLine.damagedQuantity || 0), 0)
+            : 0), 0);
+        const remaining = Math.max(0, ordered - received);
+        return remaining > 0 ? {
+          ...blankLine(),
+          id: `po-line-${index}-${Date.now()}`,
+          itemKey: line.itemKey || '',
+          item: name,
+          uom: line.uom || unitForItem(data, name),
+          quantity: remaining,
+          receivedQuantity: remaining,
+          unitCost: Number(line.unitCost ?? purchase.unitCost ?? 0),
+          taxRate: Number(line.taxRate ?? purchase.taxRate ?? purchase.tax ?? 0),
+          orderedQuantity: ordered,
+          previouslyReceivedQuantity: received,
+          remainingQuantity: remaining
+        } : null;
+      }).filter(Boolean);
+      if (!nextLines.length) { notify('This purchase order has already been fully received.'); return; }
+      setEditing(current => ({
+        ...current,
+        purchaseReference: referenceValue,
+        supplier: purchase.supplier || current.supplier || '',
+        store: purchase.store || purchase.warehouse || current.store || '',
+        warehouse: purchase.warehouse || purchase.store || ''
+      }));
+      setLines(nextLines);
+      notify('Purchase order details loaded.', 'success');
+      return;
+    }
+    if (moduleKey === 'store-issue') {
+      const request = (data.storeRequests || []).find(row =>
+        String(row.reference || row.voucherNumber || row.id) === String(referenceValue)
+      );
+      if (!request) { notify('The selected store request could not be found.'); return; }
+      const sourceLines = Array.isArray(request.lines) && request.lines.length ? request.lines : [request];
+      const nextLines = sourceLines.map((line, index) => {
+        const name = line.item || request.item || '';
+        const requested = Number(line.quantity ?? request.quantity ?? 0);
+        const issued = (data.storeIssues || []).reduce((sum, issue) =>
+          sum + (String(issue.requestReference || issue.reference) === String(referenceValue)
+            ? (issue.lines || [issue]).filter(issueLine => (issueLine.item || issue.item) === name)
+              .reduce((lineSum, issueLine) => lineSum + Number(issueLine.issuedQuantity ?? issueLine.quantity ?? 0), 0)
+            : 0), 0);
+        const remaining = Math.max(0, requested - issued);
+        return remaining > 0 ? {
+          ...blankLine(),
+          id: `request-line-${index}-${Date.now()}`,
+          item: name,
+          uom: line.uom || unitForItem(data, name),
+          quantity: remaining,
+          issuedQuantity: remaining,
+          requestedQuantity: requested,
+          previouslyIssuedQuantity: issued,
+          remainingQuantity: remaining
+        } : null;
+      }).filter(Boolean);
+      if (!nextLines.length) { notify('This store request has already been fully issued.'); return; }
+      setEditing(current => ({
+        ...current,
+        requestReference: referenceValue,
+        department: request.department || current.department || '',
+        issuingStore: request.store || request.warehouse || request.requestingStore || current.issuingStore || ''
+      }));
+      setLines(nextLines);
+      notify('Store request details loaded.', 'success');
+      return;
+    }
+    if (moduleKey === 'store-return') {
+      const issue = (data.storeIssues || []).find(row =>
+        String(row.reference || row.voucherNumber || row.id) === String(referenceValue)
+      );
+      if (!issue) { notify('The selected store issue could not be found.'); return; }
+      const sourceLines = Array.isArray(issue.lines) && issue.lines.length ? issue.lines : [issue];
+      const nextLines = sourceLines.map((line, index) => {
+        const name = line.item || issue.item || '';
+        const issued = Number(line.issuedQuantity ?? line.quantity ?? issue.issuedQuantity ?? issue.quantity ?? 0);
+        const returned = (data.storeReturns || []).reduce((sum, transaction) =>
+          sum + (String(transaction.issueReference || transaction.originalIssueReference) === String(referenceValue)
+            ? (transaction.lines || [transaction]).filter(returnLine => (returnLine.item || transaction.item) === name)
+              .reduce((lineSum, returnLine) => lineSum + Number(returnLine.quantity ?? returnLine.returnedQuantity ?? 0), 0)
+            : 0), 0);
+        const remaining = Math.max(0, issued - returned);
+        return remaining > 0 ? {
+          ...blankLine(),
+          id: `issue-line-${index}-${Date.now()}`,
+          item: name,
+          uom: line.uom || unitForItem(data, name),
+          quantity: remaining,
+          issuedQuantity: issued,
+          previouslyReturnedQuantity: returned,
+          remainingQuantity: remaining
+        } : null;
+      }).filter(Boolean);
+      if (!nextLines.length) { notify('This store issue has already been fully returned.'); return; }
+      setEditing(current => ({
+        ...current,
+        issueReference: referenceValue,
+        store: issue.issuingStore || issue.store || issue.warehouse || current.store || ''
+      }));
+      setLines(nextLines);
+      notify('Original issue details loaded.', 'success');
+    }
+  };
 
   const openPreview = form => {
     const values = readForm(form);
@@ -492,6 +677,62 @@ function VoucherOperationModule({ moduleKey, config }) {
       if (lineConfig.unitPriceKey && (!Number.isFinite(Number(line[lineConfig.unitPriceKey])) || Number(line[lineConfig.unitPriceKey]) < 0)) {
         notify('Unit prices must be zero or greater.');
         return;
+      }
+      if (moduleKey === 'goods-receiving' && record.purchaseReference) {
+        const purchase = (data.purchaseOrders || []).find(row =>
+          String(row.reference || row.voucherNumber || row.id) === String(record.purchaseReference)
+        );
+        if (purchase) {
+          const ordered = Number((purchase.lines || [purchase]).find(row => (row.item || purchase.item) === line.item)?.quantity
+            ?? purchase.quantity ?? 0);
+          const previouslyReceived = (data.goodsReceipts || []).reduce((sum, receipt) =>
+            String(receipt.purchaseReference || receipt.purchaseOrderReference) === String(record.purchaseReference)
+              ? sum + (receipt.lines || [receipt]).filter(receiptLine => (receiptLine.item || receipt.item) === line.item)
+                .reduce((lineSum, receiptLine) => lineSum + Number(receiptLine.receivedQuantity ?? receiptLine.quantity ?? 0)
+                  - Number(receiptLine.damagedQuantity || 0), 0)
+              : sum, 0);
+          if (quantity - Number(line.damagedQuantity || 0) > Math.max(0, ordered - previouslyReceived)) {
+            notify(`Received quantity for ${line.item} exceeds the remaining purchase order quantity.`);
+            return;
+          }
+        }
+      }
+      if (moduleKey === 'store-issue' && record.requestReference) {
+        const request = (data.storeRequests || []).find(row =>
+          String(row.reference || row.voucherNumber || row.id) === String(record.requestReference)
+        );
+        if (request) {
+          const requested = Number((request.lines || [request]).find(row => (row.item || request.item) === line.item)?.quantity
+            ?? request.quantity ?? 0);
+          const previouslyIssued = (data.storeIssues || []).reduce((sum, issue) =>
+            String(issue.requestReference) === String(record.requestReference)
+              ? sum + (issue.lines || [issue]).filter(issueLine => (issueLine.item || issue.item) === line.item)
+                .reduce((lineSum, issueLine) => lineSum + Number(issueLine.issuedQuantity ?? issueLine.quantity ?? 0), 0)
+              : sum, 0);
+          if (quantity > Math.max(0, requested - previouslyIssued)) {
+            notify(`Issued quantity for ${line.item} exceeds the remaining store request quantity.`);
+            return;
+          }
+        }
+      }
+      if (moduleKey === 'store-return' && record.issueReference) {
+        const issue = (data.storeIssues || []).find(row =>
+          String(row.reference || row.voucherNumber || row.id) === String(record.issueReference)
+        );
+        if (issue) {
+          const issued = Number((issue.lines || [issue]).find(row => (row.item || issue.item) === line.item)?.issuedQuantity
+            ?? (issue.lines || [issue]).find(row => (row.item || issue.item) === line.item)?.quantity
+            ?? issue.issuedQuantity ?? issue.quantity ?? 0);
+          const previouslyReturned = (data.storeReturns || []).reduce((sum, transaction) =>
+            String(transaction.issueReference || transaction.originalIssueReference) === String(record.issueReference)
+              ? sum + (transaction.lines || [transaction]).filter(returnLine => (returnLine.item || transaction.item) === line.item)
+                .reduce((lineSum, returnLine) => lineSum + Number(returnLine.quantity ?? 0), 0)
+              : sum, 0);
+          if (quantity > Math.max(0, issued - previouslyReturned)) {
+            notify(`Return quantity for ${line.item} exceeds the remaining issued quantity.`);
+            return;
+          }
+        }
       }
     }
     if (supportsAmountPaid && (!Number.isFinite(amountPaid) || amountPaid < 0)) {
@@ -609,14 +850,14 @@ function VoucherOperationModule({ moduleKey, config }) {
     ...(lineConfig.extraFields || []).map(([key, label]) => ({ key, label })),
     ...(lineConfig.unitPriceKey ? [{ key: lineConfig.unitPriceKey, label: lineConfig.unitPriceKey === 'unitCost' ? 'Unit Cost' : 'Unit Price' }] : []),
     ...(lineConfig.discountKey ? [{ key: lineConfig.discountKey, label: 'Discount' }] : []),
-    ...(lineConfig.taxKey ? [{ key: lineConfig.taxKey, label: 'Tax' }] : []),
+    ...(lineConfig.taxKey ? [{ key: lineConfig.taxKey, label: 'Tax Rate (%)' }] : []),
     ...(lineConfig.unitPriceKey ? [{ key: 'lineTotal', label: 'Line Total' }] : []),
     { key: 'actions', label: 'Actions' }
   ];
 
-  return <div className={`sales-vouchers business-voucher-module${editing ? ' is-preparing' : ''}`}>
+  return <div className={`business-voucher-module${editing ? ' is-preparing' : ''}`}>
     <div className="page-heading">
-      <div><p>{moduleKey.startsWith('sales') || moduleKey.includes('sales') ? 'Sales' : 'Inventory'}</p><h1>{config.title}</h1></div>
+      <div><p>{moduleKey.startsWith('sales') || moduleKey.includes('sales') ? 'Sales' : 'Inventory'}</p><h1>{config.title}<button type="button" className="operation-settings-button" aria-label={`${config.title} settings`} title={`${config.title} settings`} onClick={() => setOperationSettingsOpen(true)}><Settings aria-hidden="true" /></button></h1></div>
       {!editing && <div className="button-row">
         <button disabled={!canExport} onClick={exportPdf}>PDF</button>
         <button disabled={!canExport} onClick={exportExcel}>Excel</button>
@@ -685,14 +926,30 @@ function VoucherOperationModule({ moduleKey, config }) {
             data={data}
             className="due-date-header"
           />}
-          {additionalHeaderFields.filter(([key]) => key !== 'dueDate').map(([key, label, type]) => <Field
-            key={key}
-            name={key}
-            label={label}
-            type={type}
-            value={editing[key] || ''}
-            data={data}
-          />)}
+          {additionalHeaderFields.filter(([key]) => key !== 'dueDate').map(([key, label, type]) => {
+            if (key === 'purchaseReference') {
+              const options = (data.purchaseOrders || [])
+                .filter(record => String(record.status || '').toLowerCase() !== 'received' && String(record.status || '').toLowerCase() !== 'cancelled')
+                .map(record => ({ value: record.reference || record.voucherNumber || record.id, label: record.reference || record.voucherNumber || record.id }))
+                .filter(option => option.value);
+              return <SearchableReferenceField key={key} label={label} name={key} value={editing[key] || ''} options={options} onSelect={applyReferenceSelection} />;
+            }
+            if (key === 'requestReference') {
+              const options = (data.storeRequests || [])
+                .filter(record => !['Rejected', 'Cancelled', 'Completed', 'Fully Issued'].includes(record.status))
+                .map(record => ({ value: record.reference || record.voucherNumber || record.id, label: record.reference || record.voucherNumber || record.id }))
+                .filter(option => option.value);
+              return <SearchableReferenceField key={key} label={label} name={key} value={editing[key] || ''} options={options} onSelect={applyReferenceSelection} />;
+            }
+            if (key === 'issueReference') {
+              const options = (data.storeIssues || [])
+                .filter(record => String(record.status || '').toLowerCase() !== 'cancelled')
+                .map(record => ({ value: record.reference || record.voucherNumber || record.id, label: record.reference || record.voucherNumber || record.id }))
+                .filter(option => option.value);
+              return <SearchableReferenceField key={key} label={label} name={key} value={editing[key] || ''} options={options} onSelect={applyReferenceSelection} />;
+            }
+            return <Field key={key} name={key} label={label} type={type} value={editing[key] || ''} data={data} />;
+          })}
         </div>
         <VoucherItemEntry
           items={items}
@@ -734,6 +991,12 @@ function VoucherOperationModule({ moduleKey, config }) {
           </dl>}
         </div>
       </form>}
+    {operationSettingsOpen && <OperationSettingsModal
+      moduleKey={moduleKey}
+      title={config.title}
+      data={data}
+      onClose={() => setOperationSettingsOpen(false)}
+    />}
     {preview && <VoucherPreview
       title={config.title}
       voucherNumber={preview.voucherNumber || preview.reference}
@@ -754,7 +1017,7 @@ function VoucherOperationModule({ moduleKey, config }) {
         ...(lineConfig.extraFields || []).map(([key, label]) => ({ key, label })),
         ...(lineConfig.unitPriceKey ? [{ key: lineConfig.unitPriceKey, label: lineConfig.unitPriceKey === 'unitCost' ? 'Unit Cost' : 'Unit Price' }] : []),
         ...(lineConfig.discountKey ? [{ key: lineConfig.discountKey, label: 'Discount' }] : []),
-        ...(lineConfig.taxKey ? [{ key: lineConfig.taxKey, label: 'Tax' }] : []),
+        ...(lineConfig.taxKey ? [{ key: lineConfig.taxKey, label: 'Tax Rate (%)' }] : []),
         ...(lineConfig.unitPriceKey ? [{ key: 'lineTotal', label: 'Line Total', render: line => formatCurrency(lineTotal(line)) }] : [])
       ]}
       lines={preview.lines || []}
@@ -833,7 +1096,12 @@ function applyStockEffect(record,effect){
     if(effect==='sale')set(item,store,-q);
     if(effect==='transfer'){set(item,record.sourceStore,-q);set(item,record.destinationStore,q);}
     if(effect==='adjust')set(item,store,Number(line.physicalQuantity??record.physicalQuantity??q)-Number(line.systemQuantity??record.systemQuantity??0));
-    movements.push({id:generateReferenceNumber('MOV'),date:record.date||new Date().toISOString().slice(0,10),reference:record.reference||record.id,item,uom:line.uom||record.uom||unitForItem(data,item),store,description:effect,received:accepted>0&&['receive','opening','return','transfer'].includes(effect)?accepted:0,issued:effect==='issue'||effect==='consume'||effect==='sale'?q:0,balance:0});
+    if(effect==='transfer'){
+      movements.push({id:generateReferenceNumber('MOV'),date:record.date||new Date().toISOString().slice(0,10),reference:record.reference||record.id,item,uom:line.uom||record.uom||unitForItem(data,item),store:record.sourceStore,description:'transfer-out',received:0,issued:q,balance:0});
+      movements.push({id:generateReferenceNumber('MOV'),date:record.date||new Date().toISOString().slice(0,10),reference:record.reference||record.id,item,uom:line.uom||record.uom||unitForItem(data,item),store:record.destinationStore,description:'transfer-in',received:q,issued:0,balance:0});
+    } else {
+      movements.push({id:generateReferenceNumber('MOV'),date:record.date||new Date().toISOString().slice(0,10),reference:record.reference||record.id,item,uom:line.uom||record.uom||unitForItem(data,item),store,description:effect,received:accepted>0&&['receive','opening','return','transfer'].includes(effect)?accepted:0,issued:effect==='issue'||effect==='consume'||effect==='sale'?q:0,balance:0});
+    }
   });
   movements.forEach(movement=>{
     movement.balance=bal.find(balance=>balance.item===movement.item&&balance.store===movement.store)?.quantity||0;
@@ -1031,10 +1299,8 @@ const salesReportTabs = [
 ];
 
 const salesTransactionTabs = [
-  ['All Transactions', 'report-sales-vouchers'],
   ['Cash Sales', 'report-cash-sales'],
   ['Credit Sales', 'report-credit-sales'],
-  ['Sales Adjustments', 'report-sales-adjustment'],
   ['Sales Returns', 'report-sales-return']
 ];
 
@@ -1266,9 +1532,7 @@ function SalesReportView({ keyName }) {
     ? 'Cash Sales Report'
     : keyName === 'report-credit-sales'
       ? 'Credit Sales Report'
-      : keyName === 'report-sales-vouchers'
-        ? 'Sales Voucher Report'
-        : keyName === 'report-consolidated-sales'
+      : keyName === 'report-consolidated-sales'
           ? 'Consolidated Sales Report'
           : keyName === 'report-credit-aging'
             ? 'Accounts Receivable Aging Report'
@@ -1374,7 +1638,6 @@ function SalesReportView({ keyName }) {
       <div><span>Cash Sales</span><strong>{formatCurrency(totals.cash)}</strong></div>
       <div><span>Credit Sales</span><strong>{formatCurrency(totals.credit)}</strong></div>
       <div><span>Sales Returns</span><strong>{formatCurrency(totals.returns)}</strong></div>
-      <div><span>Sales Adjustments</span><strong>{formatCurrency(totals.adjustments)}</strong></div>
       <div><span>Net Sales</span><strong>{formatCurrency(totals.netSales)}</strong></div>
       <div><span>Discounts</span><strong>{formatCurrency(totals.discount)}</strong></div>
       <div><span>Tax</span><strong>{formatCurrency(totals.tax)}</strong></div>
@@ -1546,7 +1809,7 @@ function SalesReportView({ keyName }) {
 
 function ConsolidatedSalesReports({ keyName }){
   const category = keyName === 'report-sales-transactions'
-    ? { title:'Sales Transaction Report', description:'Vouchers and transaction-level sales details', tabs:salesTransactionTabs, defaultKey:'report-sales-vouchers' }
+    ? { title:'Sales Transaction Report', description:'Cash, credit and return transaction details', tabs:salesTransactionTabs, defaultKey:'report-cash-sales' }
     : keyName === 'report-sales-receivables'
       ? { title:'Customer Receivables & Credit Report', description:'Customer balances and credit aging', tabs:[['Credit Aging','report-credit-aging']], defaultKey:'report-credit-aging' }
       : { title:'Sales Performance Report', description:'Sales trends, totals and customer or product analysis', tabs:salesReportTabs, defaultKey:'report-sales-dashboard' };
@@ -1559,9 +1822,7 @@ function ConsolidatedSalesReports({ keyName }){
     <nav className="sales-category-tabs" aria-label={`${category.title} views`}>
       {category.tabs.map(([label,key])=><button type="button" key={key} className={activeReport===key?'active':''} onClick={()=>setActiveReport(key)}>{label}</button>)}
     </nav>
-    {activeReport === 'report-sales-adjustment' || activeReport === 'report-sales-return'
-      ? <Reports key={activeReport} keyName={activeReport}/>
-      : <SalesReportView key={activeReport} keyName={activeReport}/>}
+    <SalesReportView key={activeReport} keyName={activeReport}/>
   </div>;
 }
 
@@ -1664,20 +1925,6 @@ function Reports({keyName}){
   let rows=[];
   if(keyName==='report-cash-sales') rows=data.sales||[];
   else if(keyName==='report-credit-sales') rows=data.creditSales||[];
-  else if(keyName==='report-sales-vouchers'){
-    rows=(data.salesVouchers||[]).map(voucher=>({
-      voucherNumber:voucher.voucherNumber,
-      date:voucher.date,
-      customer:voucher.customer,
-      salesperson:voucher.salesperson,
-      referenceNumber:voucher.referenceNumber,
-      paymentMethod:voucher.paymentMethod,
-      itemCount:(voucher.lines||[]).length,
-      grandTotal:voucher.grandTotal,
-      status:voucher.status
-    }));
-  }
-  else if(keyName==='report-sales-adjustment') rows=data.salesAdjustments||[];
   else if(keyName==='report-sales-return') rows=data.salesReturns||[];
   else if(keyName==='report-customer-sales'){
     const totals={};
