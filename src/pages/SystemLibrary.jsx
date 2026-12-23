@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { ArrowLeft, BadgeCheck, Calculator, Handshake, Info, Package, Save, ScanBarcode, Scale, UserRound, Users } from 'lucide-react';
-import { getActiveDepartments, getData, getSession, generateBusinessId, generateReferenceNumber, hasPermission, logActivity, saveData, updateData } from '../services/storage';
+import { getAccessControl, getActiveDepartments, getData, getPasswordPolicy, getSession, generateBusinessId, generateReferenceNumber, hasPermission, logActivity, saveData, updateData, validatePassword } from '../services/storage';
 
 const libraryKeys = ['item', 'product', 'service', 'employee', 'customer', 'supplier'];
 
@@ -54,6 +54,12 @@ const defaultCategories = {
   customer: ['Individual Customer', 'Corporate Customer', 'Wholesale Customer', 'Retail Customer', 'VIP Customer', 'Regular Customer'],
   supplier: ['Local Supplier', 'International Supplier', 'Manufacturer', 'Distributor', 'Wholesaler', 'Service Supplier']
 };
+
+const isUserCategoryRecord = (record = {}) => (
+  String(record.categoryCode || '').trim().toUpperCase() === 'USER'
+  || String(record.categoryName || '').trim().toUpperCase() === 'USER'
+  || String(record.category || '').trim().toUpperCase() === 'USER'
+);
 
 const tabs = ['Property', 'Category'];
 
@@ -123,6 +129,7 @@ export default function SystemLibrary({ moduleKey }) {
   const [balanceSearch, setBalanceSearch] = useState('');
   const [balanceStoreFilter, setBalanceStoreFilter] = useState('');
   const [attachments, setAttachments] = useState(moduleData.attachments || []);
+  const [accountUsernameManuallyEdited, setAccountUsernameManuallyEdited] = useState(false);
   const fileInput = useRef(null);
   const property = moduleData.property || { allowDuplicateName: false, categoryDepth: 3, defaultState: 'Active', defaultTax: 'VAT 15%', maintainCase: 'Original', defaultDocument: 'Standard', defaultUOM: 'Piece', requiredFields: 'Name, Category, State' };
   const idSetting = moduleData.idSetting || { prefix: definition.prefix, startingNumber: 1, digits: 5, separator: '-', mode: 'Automatic' };
@@ -160,8 +167,71 @@ export default function SystemLibrary({ moduleKey }) {
   };
 
   const records = useMemo(() => data[definition.section] || [], [data, definition.section]);
+  const activeCategories = categories.filter(category =>
+    String(category.state || 'Active').toLowerCase() !== 'inactive'
+  );
+  const getCategoryById = categoryId => activeCategories.find(category =>
+    String(category.id) === String(categoryId)
+  );
+  const getCategoryBySelection = (record = {}) => getCategoryById(record.categoryId)
+    || activeCategories.find(category => category.name === record.categoryName || category.name === record.category)
+    || null;
+  const selectedEmployeeCategory = moduleKey === 'employee'
+    ? getCategoryBySelection(editing || {})
+    : null;
+  const isUserEmployeeCategory = Boolean(selectedEmployeeCategory && (
+    String(selectedEmployeeCategory.code || '').trim().toUpperCase() === 'USER'
+    || String(selectedEmployeeCategory.name || '').trim().toUpperCase() === 'USER'
+  ));
+  const access = moduleKey === 'employee' ? getAccessControl(data) : null;
+  const getSelectedAccountRoleIds = (form = {}) => {
+    let submittedRoleIds = [];
+    try {
+      submittedRoleIds = JSON.parse(form.accountRoleIds || '[]');
+    } catch {
+      submittedRoleIds = [];
+    }
+    return [...new Set([
+      ...(Array.isArray(submittedRoleIds) ? submittedRoleIds : []),
+      ...(Array.isArray(editing?.accountRoleIds) ? editing.accountRoleIds : [])
+    ])];
+  };
+  const getGeneratedAccountUsername = (firstName) => {
+    const base = String(firstName || '')
+      .trim()
+      .replace(/[^a-z0-9]+/gi, '')
+      .toLowerCase();
+    if (!base) return '';
+    const existingUsernames = new Set((data.users || []).map(user =>
+      String(user.username || '').trim().toLowerCase()
+    ));
+    const currentUsername = String(editing?.accountUsername || '').trim().toLowerCase();
+    const currentLinkedUser = (data.users || []).find(user =>
+      String(user.employeeId || '') === String(editing?.id || '')
+      || String(user.username || '').trim().toLowerCase() === currentUsername
+    );
+    if (currentLinkedUser && String(currentLinkedUser.username || '').trim().toLowerCase() === base) return base;
+    if (!existingUsernames.has(base)) return base;
+    let suffix = 2;
+    while (existingUsernames.has(`${base}${suffix}`)) suffix += 1;
+    return `${base}${suffix}`;
+  };
   const newRecord = () => {
     const defaults = { ...definition.defaults };
+    if (moduleKey === 'employee') {
+      const defaultCategory = activeCategories.find(category =>
+        String(category.name).trim().toLowerCase() === 'full-time employee'
+      ) || activeCategories[0];
+      defaults.categoryId = defaultCategory?.id || '';
+      defaults.categoryCode = defaultCategory?.code || '';
+      defaults.categoryName = defaultCategory?.name || '';
+      defaults.category = defaultCategory?.name || '';
+      defaults.accountUsername = '';
+      defaults.accountPassword = '';
+      defaults.accountRoleIds = [];
+      defaults.accountStatus = 'Active';
+      defaults.accountUserExists = false;
+    }
     if (moduleKey === 'item' || moduleKey === 'product') {
       const preferredUom = activeUomRecords.find(unit => unit.name === property.defaultUOM)?.name;
       defaults.uom = preferredUom || activeUomNames[0] || '';
@@ -175,6 +245,7 @@ export default function SystemLibrary({ moduleKey }) {
   };
   const openNewRecord = () => {
     if (!workflow.create) { setMessage('You do not have permission to create records.'); return; }
+    setAccountUsernameManuallyEdited(false);
     newRecord();
     setPartyType(definition.defaults.partyType || 'Personal');
     setSubTab('General');
@@ -209,30 +280,77 @@ export default function SystemLibrary({ moduleKey }) {
     const isItemOrProduct = moduleKey === 'item' || moduleKey === 'product';
     const openingQuantityValue = beginningBalance.quantity;
     const openingUnitCostValue = beginningBalance.unitCost;
+    const latestData = getData();
     delete form.beginningQuantity;
     delete form.beginningUnitCost;
+    const personalRegistration = moduleKey === 'employee'
+      || (['customer', 'supplier'].includes(moduleKey) && partyType === 'Personal');
+    if (personalRegistration && !String(form.firstName || '').trim()) {
+      setMessage('First Name is required.');
+      return;
+    }
     let record = normalizedRecord({ ...editing, ...form, partyType });
-    if (!record.code) record.code = makeId(idSetting.prefix, idSetting, definition.section);
-    const latestData = getData();
-    record.companyId = getSession()?.companyId || latestData.company?.companyId || 'NXR-0001';
-    if (moduleKey === 'employee' && Object.prototype.hasOwnProperty.call(form, 'username')) {
-      record.username = String(record.username || '').trim();
-      const users = getData().users || [];
-      const linkedUser = users.find(user => String(user.username || '').toLowerCase() === record.username.toLowerCase());
-      if (record.username && !linkedUser) {
-        setMessage('Select an existing user account or leave the account unassigned.');
-        return;
+    if (moduleKey === 'employee') {
+      const selectedCategory = getCategoryById(form.categoryId)
+        || getCategoryBySelection(record);
+      if (selectedCategory) {
+        record.categoryId = selectedCategory.id;
+        record.categoryCode = selectedCategory.code || '';
+        record.categoryName = selectedCategory.name || '';
+        record.category = selectedCategory.name || '';
       }
-      if (record.username && records.some(employee =>
-        employee.id !== record.id && String(employee.username || '').toLowerCase() === record.username.toLowerCase()
-      )) {
-        setMessage('This user account is already assigned to another employee.');
-        return;
+      const userCategory = selectedCategory && (
+        String(selectedCategory.code || '').trim().toUpperCase() === 'USER'
+        || String(selectedCategory.name || '').trim().toUpperCase() === 'USER'
+      );
+      if (!userCategory) {
+        delete record.accountPassword;
+        delete record.accountRoleIds;
+        delete record.accountStatus;
+      }
+      if (userCategory) {
+        const accountUsername = String(form.accountUsername || '').trim()
+          || getGeneratedAccountUsername(record.firstName);
+        if (!accountUsername) {
+          setMessage('Enter a username for the USER employee account.');
+          return;
+        }
+        record.accountUsername = accountUsername;
+        const accountRoleIds = getSelectedAccountRoleIds(form);
+        const departmentRoleIds = (getAccessControl(latestData).departments || []).find(department =>
+          department.name === record.department
+        )?.defaultRoleIds || [];
+        if (!accountRoleIds.length && !departmentRoleIds.length) {
+          setMessage('Assign at least one role or configure a department default role for this user.');
+          return;
+        }
+        const existingAccount = (latestData.users || []).find(user =>
+          String(user.username || '').trim().toLowerCase() === accountUsername.toLowerCase()
+        );
+        if (existingAccount
+          && String(existingAccount.employeeId || '') !== String(record.id)
+          && String(existingAccount.username || '').trim().toLowerCase() !== String(record.username || '').trim().toLowerCase()) {
+          setMessage('That username is already assigned to another employee.');
+          return;
+        }
+        if (form.accountPassword) {
+          const passwordError = validatePassword(form.accountPassword, getPasswordPolicy(latestData.settings));
+          if (passwordError) {
+            setMessage(passwordError);
+            return;
+          }
+        }
+        if (!existingAccount && !form.accountPassword) {
+          setMessage('Set an initial password for the new user account.');
+          return;
+        }
       }
     }
+    if (!record.code) record.code = makeId(idSetting.prefix, idSetting, definition.section);
+    record.companyId = getSession()?.companyId || latestData.company?.companyId || 'NXR-0001';
     if (!record.name && !record.fullName && !record.organizationName) {
       setMessage(moduleKey === 'employee'
-        ? 'Enter at least one of First Name, Middle Name, or Last Name.'
+        ? 'First Name is required.'
         : 'Name is required.');
       return;
     }
@@ -295,6 +413,9 @@ export default function SystemLibrary({ moduleKey }) {
     record.id = record.id || record.code || generateBusinessId(definition.prefix, definition.section);
     record.reference = record.reference || record.code;
     record.date = record.date || record.registrationDate || new Date().toISOString().slice(0, 10);
+    if (moduleKey === 'employee' && isUserCategoryRecord(record) && String(form.accountUsername || '').trim()) {
+      record.username = String(form.accountUsername).trim();
+    }
     if (isItemOrProduct) {
       const nextData = { ...latestData };
       const currentRecords = latestData[definition.section] || [];
@@ -389,16 +510,83 @@ export default function SystemLibrary({ moduleKey }) {
         return record.id && rows.some(row => row.id === record.id) ? rows.map(row => row.id === record.id ? record : row) : [record, ...rows];
       });
     }
-    if (moduleKey === 'employee' && record.username) {
+    if (moduleKey === 'employee') {
       const currentData = getData();
-      const username = record.username.toLowerCase();
-      currentData.users = (currentData.users || []).map(user => String(user.username || '').toLowerCase() === username
-        ? { ...user, employeeName: record.fullName, role: record.role || user.role, department: record.department || '' }
-        : user
-      );
+      const userCategory = isUserCategoryRecord(record);
+      if (userCategory && String(form.accountUsername || record.accountUsername || '').trim()) {
+        const username = String(form.accountUsername || record.accountUsername || '').trim();
+        const usernameKey = username.toLowerCase();
+        const existing = (currentData.users || []).find(user =>
+          String(user.username || '').trim().toLowerCase() === usernameKey
+        );
+        if ((currentData.users || []).some(user =>
+          String(user.username || '').trim().toLowerCase() === usernameKey
+          && String(user.employeeId || '') !== String(record.id)
+        ) && existing && String(existing.employeeId || '') !== String(record.id)) {
+          setMessage('That username is already assigned to another employee.');
+          return;
+        }
+        const accountRoleIds = getSelectedAccountRoleIds(form);
+        const departmentRoleIds = (access?.departments || []).find(department =>
+          department.name === record.department
+        )?.defaultRoleIds || [];
+        if (!accountRoleIds.length && !departmentRoleIds.length) {
+          setMessage('Assign at least one role or configure a department default role for this user.');
+          return;
+        }
+        if (form.accountPassword) {
+          const passwordError = validatePassword(form.accountPassword, getPasswordPolicy(currentData.settings));
+          if (passwordError) {
+            setMessage(passwordError);
+            return;
+          }
+        }
+        if (!existing && !form.accountPassword) {
+          setMessage('Set an initial password for the new user account.');
+          return;
+        }
+        const roleIds = accountRoleIds.length ? accountRoleIds : departmentRoleIds;
+        const roleNames = roleIds.map(roleId =>
+          access?.roles.find(role => role.id === roleId)?.name
+        ).filter(Boolean);
+        const accountStatus = form.accountStatus || record.accountStatus || 'Active';
+        const account = {
+          ...(existing || {}),
+          username,
+          employeeName: record.fullName,
+          department: record.department || existing?.department || '',
+          employeeId: record.id,
+          roleIds,
+          roles: roleNames,
+          role: roleNames[0] || existing?.role || '',
+          status: accountStatus,
+          isActive: accountStatus === 'Active',
+          companyId: record.companyId,
+          photo: existing?.photo || ''
+        };
+        if (form.accountPassword) account.password = form.accountPassword;
+        currentData.users = existing
+          ? (currentData.users || []).map(user =>
+            String(user.username || '').trim().toLowerCase() === usernameKey ? account : user
+          )
+          : [account, ...(currentData.users || [])];
+        record.username = username;
+        record.role = account.role;
+        record.accountStatus = accountStatus;
+      } else if (!userCategory) {
+        delete record.accountUsername;
+      }
+      const username = record.username ? String(record.username).toLowerCase() : '';
+      if (username) {
+        currentData.users = (currentData.users || []).map(user =>
+          String(user.username || '').toLowerCase() === username
+            ? { ...user, employeeName: record.fullName, role: record.role || user.role, department: record.department || '' }
+            : user
+        );
+      }
       saveData(currentData);
       const session = getSession();
-      if (session?.username?.toLowerCase() === username) {
+      if (username && session?.username?.toLowerCase() === username) {
         sessionStorage.setItem('nexora_session', JSON.stringify({
           ...session,
           employeeName: record.fullName,
@@ -883,10 +1071,13 @@ export default function SystemLibrary({ moduleKey }) {
   };
 
   const renderField = (name, label, type = 'text', options = [], placeholder) => {
-    const required = ['item', 'product'].includes(moduleKey)
+    const itemRequired = ['item', 'product'].includes(moduleKey)
       && ['name', 'uom', 'category', 'tax', 'sellingPrice', 'priceType', 'state'].includes(name);
-    const nameGroupRequired = ['customer', 'supplier'].includes(moduleKey)
-      && ['firstName', 'middleName', 'lastName'].includes(name);
+    const personalNameRequired = (moduleKey === 'employee'
+      || (['customer', 'supplier'].includes(moduleKey) && partyType === 'Personal'))
+      && name === 'firstName';
+    const required = itemRequired || personalNameRequired;
+    const nameGroupRequired = personalNameRequired;
     const fieldLabel = required
       ? <span className="item-registration-label">{label}<span className="required-asterisk" aria-hidden="true"> *</span></span>
       : nameGroupRequired
@@ -1016,10 +1207,35 @@ export default function SystemLibrary({ moduleKey }) {
             {renderField('description', 'Description', 'textarea')}
           </> : moduleKey === 'employee' ? <>
             {renderField('title', 'Title', 'select', ['Mr.', 'Mrs.', 'Ms.', 'Dr.', 'Prof.'])}
-            {renderField('firstName', 'First Name')}
+            <label>First Name
+              <input name="firstName" required value={editing?.firstName || ''} onChange={event => {
+                const firstName = event.target.value;
+                setEditing(current => ({
+                  ...current,
+                  firstName,
+                  accountUsername: accountUsernameManuallyEdited
+                    ? current.accountUsername
+                    : getGeneratedAccountUsername(firstName)
+                }));
+              }} />
+            </label>
             {renderField('middleName', 'Middle Name')}
             {renderField('lastName', 'Last Name')}
             {renderField('department', 'Department', 'select', [...new Set([...getActiveDepartments(data), ...(editing?.department ? [editing.department] : [])])])}
+            <label>Category
+              <select name="categoryId" required value={editing?.categoryId || ''} onChange={event => {
+                const category = getCategoryById(event.target.value);
+                setEditing(current => ({
+                  ...current,
+                  categoryId: category?.id || '',
+                  categoryCode: category?.code || '',
+                  categoryName: category?.name || '',
+                  category: category?.name || ''
+                }));
+              }}>
+                {activeCategories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+              </select>
+            </label>
             {renderField('dateOfBirth', 'Date of Birth', 'date')}
             {renderField('nationality', 'Nationality', 'select', ['Ethiopian', 'Kenyan', 'Djiboutian', 'Sudanese', 'International'])}
             {renderField('identificationType', 'Identification Type', 'select', ['Ethiopian National ID (Fayda)', 'Ethiopian Passport', 'Ethiopian ID Card', 'International Passport', 'Other Identification'])}
@@ -1049,8 +1265,45 @@ export default function SystemLibrary({ moduleKey }) {
             {renderField('state', 'State', 'select', ['Active', 'Inactive'])}
           </>}
         </div>}
+        {moduleKey === 'employee' && isUserEmployeeCategory && <section className="item-registration-card">
+          <header className="item-registration-card-header">
+            <span className="item-registration-section-icon"><Users aria-hidden="true" /></span>
+            <div><h2>User Account</h2><p>Create or update the account for this USER employee.</p></div>
+          </header>
+          <div className="form-grid">
+            <label>Username
+              <input name="accountUsername" required value={editing?.accountUsername || ''} onChange={event => {
+                setAccountUsernameManuallyEdited(true);
+                setEditing(current => ({ ...current, accountUsername: event.target.value }));
+              }} />
+            </label>
+            <label>{editing?.accountUserExists ? 'Change Password (optional)' : 'Initial Password'}
+                <input name="accountPassword" type="password" autoComplete="new-password" required={!editing?.accountUserExists} value={editing?.accountPassword || ''} onChange={event => setEditing(current => ({ ...current, accountPassword: event.target.value }))} />
+            </label>
+            <label>Status
+              <select name="accountStatus" value={editing?.accountStatus || 'Active'} onChange={event => setEditing(current => ({ ...current, accountStatus: event.target.value }))}>
+                <option>Active</option><option>Inactive</option>
+              </select>
+            </label>
+          </div>
+          <fieldset>
+            <legend>Assigned roles</legend>
+            <div className="access-role-choices">
+              {(access?.roles || []).map(role => <label key={role.id}>
+                <input type="checkbox" checked={(editing?.accountRoleIds || []).includes(role.id)} onChange={event => setEditing(current => ({
+                  ...current,
+                  accountRoleIds: event.target.checked
+                    ? [...(current.accountRoleIds || []), role.id]
+                    : (current.accountRoleIds || []).filter(roleId => roleId !== role.id)
+                }))} />
+                {role.name}
+              </label>)}
+            </div>
+          </fieldset>
+          <input type="hidden" name="accountRoleIds" value={JSON.stringify(editing?.accountRoleIds || [])} />
+        </section>}
         {message && <div className={message.includes('saved') || message.includes('deleted') ? 'success-banner' : 'error-banner'}>{message}</div>}
-        {peopleRegistration && <p className="people-registration-required-note"><BadgeCheck aria-hidden="true" /><span><b>*</b> At least one of First Name, Middle Name, or Last Name is required.</span></p>}
+        {peopleRegistration && <p className="people-registration-required-note"><BadgeCheck aria-hidden="true" /><span><b>*</b> First Name is required. Middle Name and Last Name are optional.</span></p>}
         <div className={`form-actions${itemOrProduct ? ' item-registration-actions' : peopleRegistration ? ' people-registration-actions' : ''}`}>
           {itemOrProduct && <p className="item-registration-required-note"><BadgeCheck aria-hidden="true" /><span><b>*</b> Fields marked with an asterisk are required.</span></p>}
           {itemOrProduct ? <div className="item-registration-action-buttons">
@@ -1164,10 +1417,44 @@ export default function SystemLibrary({ moduleKey }) {
 
   const openEditRecord = (record) => {
     if (!workflow.edit) { setMessage('You do not have permission to edit records.'); return; }
+    setAccountUsernameManuallyEdited(false);
     const selectedStore = findStoreByIdentity(data.stores || [], record.storeId);
-    setEditing(selectedStore
+    let nextEditing = selectedStore
       ? { ...record, storeId: selectedStore.id || selectedStore.code || selectedStore.name }
-      : record);
+      : { ...record };
+    if (moduleKey === 'employee') {
+      const category = getCategoryBySelection(record);
+      if (category) {
+        nextEditing = {
+          ...nextEditing,
+          categoryId: category.id,
+          categoryCode: category.code || '',
+          categoryName: category.name || '',
+          category: category.name || ''
+        };
+      }
+      const linkedUser = (data.users || []).find(user =>
+        String(user.employeeId || '') === String(record.id)
+        || String(user.username || '').toLowerCase() === String(record.username || '').toLowerCase()
+      );
+      if (linkedUser) {
+        nextEditing.accountUsername = linkedUser.username || '';
+        nextEditing.username = linkedUser.username || nextEditing.username || '';
+        nextEditing.accountUserExists = true;
+        nextEditing.accountPassword = '';
+        nextEditing.accountStatus = linkedUser.isActive === false || String(linkedUser.status || 'Active').toLowerCase() === 'inactive'
+          ? 'Inactive'
+          : 'Active';
+        nextEditing.accountRoleIds = Array.isArray(linkedUser.roleIds) ? [...linkedUser.roleIds]
+          : (linkedUser.roles || []).map(roleName => getAccessControl(data).roles.find(role => role.name === roleName)?.id).filter(Boolean);
+      } else {
+        nextEditing.accountUsername = record.username || '';
+        nextEditing.accountPassword = '';
+        nextEditing.accountStatus = record.accountStatus || 'Active';
+        nextEditing.accountRoleIds = Array.isArray(record.accountRoleIds) ? [...record.accountRoleIds] : [];
+      }
+    }
+    setEditing(nextEditing);
     setBeginningBalance({ quantity: '', unitCost: '' });
     setPartyType(record.partyType || 'Personal');
     setSubTab('General');

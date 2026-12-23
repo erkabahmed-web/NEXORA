@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Building2, CheckCircle2, CircleDollarSign, Copy, Edit3, Eye, EyeOff, Plus, Search, ShieldCheck, UserRound, UsersRound
+  Building2, CheckCircle2, CircleDollarSign, Copy, Edit3, Eye, EyeOff, Plus, Search, Send, ShieldCheck, UsersRound
 } from 'lucide-react';
 import {
-  getCompanies, getSuperAdminCredentials, initializeTenantRegistry, registerCompany,
+  getCompanies, getSuperAdminCredentials, initializeTenantRegistry, registerCompany, STORAGE_KEY,
   startSuperAdminSession, updateCompany
 } from '../services/storage';
 
@@ -43,6 +43,7 @@ export function SuperAdminLogin({ onLogin }) {
           <button type="button" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? <EyeOff /> : <Eye />}</button>
         </div>
       </label>
+      <button type="button" className="login-forgot">Forgot Password?</button>
       <button className="primary login-button" type="submit">Login</button>
     </form>
   </div>;
@@ -55,7 +56,26 @@ const emptyForm = {
   systemAdminEmail: '', initialPassword: ''
 };
 
-export default function SuperAdmin({ onLogout }) {
+function getSystemAdminAccountStatus(company) {
+  const admin = company?.systemAdmin;
+  if (!company?.id || !admin?.username) return 'Invalid account';
+  const storageKey = company.id === 'NXR-0001' ? STORAGE_KEY : `nexora_tenant_${company.id}`;
+  let tenantData;
+  try {
+    tenantData = JSON.parse(localStorage.getItem(storageKey) || 'null');
+  } catch {
+    return 'Unavailable';
+  }
+  const user = tenantData?.users?.find(account =>
+    String(account.username || '').trim().toLowerCase() === String(admin.username).trim().toLowerCase()
+  );
+  if (!user) return 'Unavailable';
+  return user.isActive === false || String(user.status || 'Active').toLowerCase() === 'inactive'
+    ? 'Inactive'
+    : 'Active';
+}
+
+export default function SuperAdmin({ onLogout, onRequestPasswordSetup }) {
   const [companies, setCompanies] = useState(() => getCompanies());
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -66,6 +86,8 @@ export default function SuperAdmin({ onLogout }) {
   const [form, setForm] = useState(emptyForm);
   const [message, setMessage] = useState('');
   const [messageType, setMessageType] = useState('success');
+  const [companyManagementView, setCompanyManagementView] = useState('companies');
+  const [passwordSetupFlow, setPasswordSetupFlow] = useState(null);
 
   const refresh = () => setCompanies(getCompanies());
   const notify = (text, type = 'success') => { setMessage(text); setMessageType(type); };
@@ -129,6 +151,78 @@ export default function SuperAdmin({ onLogout }) {
     }
   };
 
+  const openPasswordSetupConfirmation = company => {
+    if (!company?.id || !company.systemAdmin?.username) {
+      notify('Invalid Company System Admin selection. Check the company and administrator account.', 'error');
+      return;
+    }
+    setPasswordSetupFlow({ company, stage: 'confirm', status: 'ready', error: '' });
+  };
+
+  const confirmPasswordSetupRequest = () => {
+    const company = passwordSetupFlow?.company;
+    if (!company?.id || !company.systemAdmin?.username) {
+      notify('Invalid Company System Admin selection. Check the company and administrator account.', 'error');
+      setPasswordSetupFlow(null);
+      return;
+    }
+    if (!String(company.systemAdmin.email || '').trim()) {
+      setPasswordSetupFlow(current => ({ ...current, error: 'No registered email address is available for this System Admin.' }));
+      return;
+    }
+    setPasswordSetupFlow(current => ({ ...current, stage: 'setup', status: 'ready', error: '' }));
+    notify('Request confirmed. No password setup link has been sent yet.');
+  };
+
+  const sendPasswordSetupLink = async () => {
+    const company = passwordSetupFlow?.company;
+    const admin = company?.systemAdmin;
+    if (!company?.id || !admin?.username) {
+      notify('Invalid Company System Admin selection. Check the company and administrator account.', 'error');
+      setPasswordSetupFlow(null);
+      return;
+    }
+    if (!String(admin.email || '').trim()) {
+      setPasswordSetupFlow(current => ({ ...current, error: 'No registered email address is available for this System Admin.' }));
+      notify('Cannot send a password setup link: the System Admin has no registered email address.', 'error');
+      return;
+    }
+    setPasswordSetupFlow(current => ({ ...current, status: 'sending', error: '' }));
+    if (typeof onRequestPasswordSetup !== 'function') {
+      const error = 'Password setup service is not configured. No link was sent.';
+      setPasswordSetupFlow(current => ({ ...current, status: 'failed', error }));
+      notify(error, 'error');
+      return;
+    }
+    try {
+      const result = await onRequestPasswordSetup({
+        companyCode: company.id,
+        companyName: company.name,
+        systemAdminName: admin.fullName || '',
+        username: admin.username,
+        email: admin.email
+      });
+      if (result?.status === 'expired' || result?.code === 'LINK_EXPIRED') {
+        const error = 'The password setup link has expired. Send a new link to continue.';
+        setPasswordSetupFlow(current => ({ ...current, status: 'expired', error }));
+        notify(error, 'error');
+        return;
+      }
+      if (result?.ok !== true) {
+        const error = result?.message || 'The service did not confirm that a setup link was sent.';
+        setPasswordSetupFlow(current => ({ ...current, status: 'failed', error }));
+        notify(`${error} No link was confirmed as sent.`, 'error');
+        return;
+      }
+      setPasswordSetupFlow(current => ({ ...current, status: 'sent', error: '' }));
+      notify('The password setup request was successfully confirmed by the service.');
+    } catch (error) {
+      const messageText = error?.message || 'The password setup request failed.';
+      setPasswordSetupFlow(current => ({ ...current, status: 'failed', error: `${messageText} No link was confirmed as sent.` }));
+      notify(`${messageText} No link was confirmed as sent.`, 'error');
+    }
+  };
+
   return <div className="super-admin-page">
     <header className="super-admin-header">
       <div><span><ShieldCheck /> NEXORA PLATFORM</span><h1>Super Admin Dashboard</h1></div>
@@ -156,6 +250,11 @@ export default function SuperAdmin({ onLogout }) {
     : activeView === 'codes' ? <section className="panel super-admin-codes"><div className="panel-head"><div><h2>Company Verification Codes</h2><p>Frontend demonstration codes; permanent uniqueness must be enforced by a backend.</p></div></div><div className="table-wrap"><table className="super-admin-table"><thead><tr><th>Registration</th><th>Company</th><th>Company Verification Code (CVC)</th><th>Copy</th></tr></thead><tbody>{companies.map(company => <tr key={company.id}><td>C{String(company.registrationNumber || 1).padStart(3, '0')}</td><td>{company.name}</td><td><code>{company.verificationCode || 'Not generated'}</code></td><td>{company.verificationCode && <button type="button" onClick={() => copyVerificationCode(company.verificationCode)}><Copy /> Copy</button>}</td></tr>)}</tbody></table></div></section>
     : <section className="panel super-admin-company-panel">
       <div className="panel-head"><div><h2>Company Management</h2><p>Search, register, activate, deactivate, and manage subscriptions.</p></div><button className="primary" type="button" onClick={openCreate}><Plus /> Register Company</button></div>
+      <nav className="super-admin-company-tabs" aria-label="Company management sections">
+        <button type="button" className={companyManagementView === 'companies' ? 'active' : ''} onClick={() => setCompanyManagementView('companies')}>Companies</button>
+        <button type="button" className={companyManagementView === 'admins' ? 'active' : ''} onClick={() => setCompanyManagementView('admins')}>Company System Admins</button>
+      </nav>
+      {companyManagementView === 'companies' && <>
       <div className="filter-bar super-admin-filters">
         <label><Search /><input aria-label="Search companies" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search company name, ID, or email" /></label>
         <select value={statusFilter} onChange={event => setStatusFilter(event.target.value)}><option value="">All statuses</option><option>Active</option><option>Inactive</option></select>
@@ -174,12 +273,83 @@ export default function SuperAdmin({ onLogout }) {
           </tr>)}</tbody>
         </table>
       </div>
+      </>}
+      {companyManagementView === 'admins' && <section className="super-admin-system-admins">
+        <div className="panel-head"><div><h3>Company System Admins</h3><p>Review each company administrator and start an initial password setup request.</p></div></div>
+        <div className="table-wrap">
+          <table className="super-admin-table super-admin-admin-table">
+            <thead><tr><th>Company Code</th><th>Company Name</th><th>System Admin Name</th><th>Username</th><th>Registered Email</th><th>Account Status</th><th>Action</th></tr></thead>
+            <tbody>{companies.map(company => <tr key={company.id}>
+              <td><code>{company.id || '—'}</code></td>
+              <td>{company.name || '—'}</td>
+              <td>{company.systemAdmin?.fullName || '—'}</td>
+              <td>{company.systemAdmin?.username || '—'}</td>
+              <td>{company.systemAdmin?.email || 'No email registered'}</td>
+              <td><span className={`status-pill ${getSystemAdminAccountStatus(company) === 'Active' ? 'active' : 'inactive'}`}>{getSystemAdminAccountStatus(company)}</span></td>
+              <td><button type="button" onClick={() => openPasswordSetupConfirmation(company)}>Initial Password Re-Create</button></td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        {!companies.length && <div className="empty">No companies are registered.</div>}
+      </section>}
     </section>}
     {selectedCompany && <div className="modal-backdrop" role="presentation"><section className="modal-card super-admin-modal" role="dialog" aria-modal="true" aria-label="Company details">
       <div className="modal-head"><div><h2>{selectedCompany.name}</h2><p>Registration C{String(selectedCompany.registrationNumber || 1).padStart(3, '0')} · {selectedCompany.status}</p></div><button type="button" onClick={() => setSelectedCompany(null)} aria-label="Close">×</button></div>
       <dl className="company-details-grid"><dt>Company Verification Code (CVC)</dt><dd><code>{selectedCompany.verificationCode || 'Not generated'}</code></dd><dt>Email</dt><dd>{selectedCompany.email || '-'}</dd><dt>Phone</dt><dd>{selectedCompany.phone || '-'}</dd><dt>Address</dt><dd>{selectedCompany.address || '-'}</dd><dt>Country</dt><dd>{selectedCompany.country || '-'}</dd><dt>Subscription</dt><dd>{selectedCompany.subscriptionPlan} · {selectedCompany.subscriptionStatus}</dd><dt>System Admin</dt><dd>{selectedCompany.systemAdmin?.fullName || '-'} ({selectedCompany.systemAdmin?.username || '-'})</dd></dl>
       {selectedCompany.verificationCode && <button className="primary" type="button" onClick={() => copyVerificationCode(selectedCompany.verificationCode)}><Copy /> Copy CVC</button>}
     </section></div>}
+    {passwordSetupFlow?.stage === 'confirm' && <div className="modal-backdrop" role="presentation">
+      <section className="modal-card super-admin-modal password-setup-modal" role="dialog" aria-modal="true" aria-labelledby="password-setup-confirm-title">
+        <div className="modal-head"><div><h2 id="password-setup-confirm-title">Initial Password Re-Create</h2><p>Confirm the Company System Admin account before continuing.</p></div><button type="button" onClick={() => setPasswordSetupFlow(null)} aria-label="Close">×</button></div>
+        <dl className="company-details-grid">
+          <dt>Company Name</dt><dd>{passwordSetupFlow.company.name || '—'}</dd>
+          <dt>Company Code</dt><dd>{passwordSetupFlow.company.id || '—'}</dd>
+          <dt>System Admin Name</dt><dd>{passwordSetupFlow.company.systemAdmin?.fullName || '—'}</dd>
+          <dt>Username</dt><dd>{passwordSetupFlow.company.systemAdmin?.username || '—'}</dd>
+          <dt>Registered Email</dt><dd>{passwordSetupFlow.company.systemAdmin?.email || 'No email registered'}</dd>
+        </dl>
+        <p className="password-setup-confirmation">Are you sure you want to initiate a new password setup for this Company's System Administrator?</p>
+        {passwordSetupFlow.error && <div className="error-banner" role="alert">{passwordSetupFlow.error}</div>}
+        <div className="button-row modal-actions"><button type="button" onClick={() => setPasswordSetupFlow(null)}>Cancel</button><button className="primary" type="button" onClick={confirmPasswordSetupRequest}>Confirm &amp; Continue</button></div>
+      </section>
+    </div>}
+    {passwordSetupFlow?.stage === 'setup' && <div className="modal-backdrop" role="presentation">
+      <section className="modal-card super-admin-modal password-setup-modal" role="dialog" aria-modal="true" aria-labelledby="password-setup-title">
+        <div className="modal-head"><div><h2 id="password-setup-title">Initial Password Re-Create</h2><p>Prepare a secure initial password setup request.</p></div><button type="button" onClick={() => setPasswordSetupFlow(null)} aria-label="Close">×</button></div>
+        <h3>Selected Company Information</h3>
+        <dl className="company-details-grid">
+          <dt>Company Name</dt><dd>{passwordSetupFlow.company.name || '—'}</dd>
+          <dt>Company Code</dt><dd>{passwordSetupFlow.company.id || '—'}</dd>
+        </dl>
+        <h3>Selected System Admin Information</h3>
+        <dl className="company-details-grid">
+          <dt>System Admin Name</dt><dd>{passwordSetupFlow.company.systemAdmin?.fullName || '—'}</dd>
+          <dt>Username</dt><dd>{passwordSetupFlow.company.systemAdmin?.username || '—'}</dd>
+          <dt>Registered Email</dt><dd>{passwordSetupFlow.company.systemAdmin?.email || 'No email registered'}</dd>
+        </dl>
+        <div className={`password-setup-status status-${passwordSetupFlow.status}`} role="status">
+          <b>Password Setup Request Status</b>
+          <span>{{
+            ready: 'Ready to Send',
+            sending: 'Sending',
+            sent: 'Successfully Sent',
+            failed: 'Failed to Send',
+            expired: 'Link Expired'
+          }[passwordSetupFlow.status]}</span>
+          {passwordSetupFlow.error && <p>{passwordSetupFlow.error}</p>}
+          {passwordSetupFlow.status === 'ready' && <p>Request confirmed. No link has been sent.</p>}
+          {passwordSetupFlow.status === 'sending' && <p>Waiting for the password setup service to confirm the request.</p>}
+          {passwordSetupFlow.status === 'sent' && <p>The service confirmed that the password setup link was sent.</p>}
+          {passwordSetupFlow.status === 'expired' && <p>The previous setup link expired. You can request a new link.</p>}
+        </div>
+        <div className="button-row modal-actions">
+          <button type="button" onClick={() => setPasswordSetupFlow(null)}>Close</button>
+          {passwordSetupFlow.status !== 'sent' && <button className="primary" type="button" disabled={passwordSetupFlow.status === 'sending'} onClick={sendPasswordSetupLink}>
+            <Send />{passwordSetupFlow.status === 'sending' ? 'Sending...' : 'Send Password Setup Link'}
+          </button>}
+        </div>
+      </section>
+    </div>}
     {modal && <div className="modal-backdrop" role="presentation"><section className="modal-card super-admin-modal" role="dialog" aria-modal="true" aria-label={modal.mode === 'create' ? 'Register company' : 'Edit company'}>
       <div className="modal-head"><div><h2>{modal.mode === 'create' ? 'Register Company' : 'Edit Company'}</h2><p>{modal.mode === 'create' ? 'Add a tenant and initial System Admin account.' : `Manage ${modal.company.name}`}</p></div><button type="button" onClick={() => setModal(null)} aria-label="Close">×</button></div>
       <form className="super-admin-form" onSubmit={submit}>
