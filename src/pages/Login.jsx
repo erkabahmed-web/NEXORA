@@ -109,7 +109,6 @@ export default function Login({ onLogin }) {
         {firstRun && <label>Confirm password
           <input type={showPassword ? 'text' : 'password'} value={confirmPassword} onFocus={() => setActiveField('confirmPassword')} onChange={e => setConfirmPassword(e.target.value)} autoComplete="new-password" minLength={passwordPolicy.minLength} required />
         </label>}
-        <button className="login-forgot" type="button" onClick={() => setError('Password recovery must be handled by the company System Administrator.')}>Forgot Password?</button>
         <button className="primary login-button" type="submit">{firstRun ? 'Create administrator' : 'Login'}</button>
       </form>
       <button className="keyboard-toggle" onClick={() => setKeyboard(v => !v)} aria-label="Open keyboard"><Keyboard className="keyboard-icon" aria-hidden="true" /></button>
